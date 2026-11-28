@@ -13,7 +13,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { findLineIndex, getSource, hasSource, parseCommentContent, type MusicComment, type MusicItem, type SourceId } from '@lxmn/core'
+import { findLineIndex, getSource, hasSource, parseCommentContent, RecommendClient, type MusicComment, type MusicItem, type SourceId } from '@lxmn/core'
 import { viewLyric } from '@/lib/lyric-view'
 import { prefs } from '@/lib/prefs'
 import { findSameSong } from '@/lib/same-song'
@@ -647,8 +647,14 @@ function toggleFavorite(): void {
   void library.toggleFavorite(item)
 }
 
-/** 相似推荐：拿当前曲目的「歌名 + 歌手」再搜一遍，去掉自己 */
+/**
+ * 相似推荐：接入推荐引擎（item-based CF + 内容相似度），替代原来写死的
+ * 「歌名+歌手搜一遍」。服务端全局 CF 优先，失败回退本地同款引擎。
+ * 推荐出的新歌不在本地库里 → 用「歌名+歌手」去音源解析封面/播放信息。
+ */
 const similarSongs = ref<MusicItem[]>([])
+const { library: recLibrary } = useSync()
+let similarClient: RecommendClient | null = null
 watch(
   () => (current.value ? current.value.source + '-' + String(current.value.songmid) : ''),
   async () => {
@@ -656,10 +662,27 @@ watch(
     const t = current.value
     if (!t) return
     try {
-      const r = await player.search(t.name + ' ' + t.singer, 1, 10)
-      similarSongs.value = r.list
-        .filter(x => !(x.source === t.source && String(x.songmid) === String(t.songmid)))
-        .slice(0, 8)
+      const token = await recLibrary.syncToken()
+      if (!similarClient) {
+        similarClient = new RecommendClient({ user: token || 'local', token, baseUrl: recLibrary.syncServer })
+      }
+      const snap = recLibrary.snapshot()
+      similarClient.setLibrary({
+        favorites: snap.favorites.map(f => ({ ...f, addedAt: (f as { addedAt?: number }).addedAt || 0 })),
+        history: snap.history.map(h => ({ ...h, playedAt: (h as { playedAt?: number }).playedAt || 0, playCount: (h as { playCount?: number }).playCount || 1 })),
+      })
+      similarClient.setTrackIndex([...snap.favorites, ...snap.history] as MusicItem[])
+      const results = await similarClient.similar(t, 8)
+      similarSongs.value = await similarClient.toItems(results, async r => {
+        if (!r.title) return undefined
+        try {
+          const q = r.artist ? `${r.title} ${r.artist}` : r.title
+          const res = await player.search(q, 1, 5)
+          return res.list.find(m => !(m.source === t.source && String(m.songmid) === String(t.songmid))) ?? res.list[0]
+        } catch {
+          return undefined
+        }
+      })
     } catch {
       // 相似推荐失败不影响播放
     }

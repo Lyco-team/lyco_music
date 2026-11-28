@@ -43,12 +43,20 @@ export interface TrackMeta {
   tags: string[]
 }
 
-/** 一条推荐结果 */
+/** 一条推荐结果（rule-of-4 例外：API 契约 DTO，字段由推荐解释需求决定） */
 export interface RecommendResult {
   itemId: string
   score: number
   reason: string
   strategy: string
+  /** 曲目名，供客户端解析成可播放 MusicItem（本地库未命中时用） */
+  title?: string
+  /** 歌手，同上 */
+  artist?: string
+  /** 来源音源 id，供客户端选音源解析 */
+  source?: string
+  /** 音源内的曲目 id（不含 source 前缀） */
+  songId?: string | number
 }
 
 /** 算法可调参数：全部由 TOML 配置注入，代码零硬编码（lyco_dev 配置零硬编码铁律） */
@@ -197,6 +205,23 @@ export class RecommendationEngine {
     const usedArtist = new Map<string, number>()
     const usedTag = new Map<string, number>()
     const sorted = [...pool].sort((a, b) => b.score - a.score)
+    const toResult = (r: typeof sorted[number], fallbackReason: string): RecommendResult => {
+      const m = this.meta.get(r.itemId)
+      const reason = r.reasons?.[0]
+      const sep = r.itemId.indexOf(':')
+      const source = sep > 0 ? r.itemId.slice(0, sep) : undefined
+      const songId = sep > 0 ? r.itemId.slice(sep + 1) : undefined
+      return {
+        itemId: r.itemId,
+        score: Number(r.score.toFixed(3)),
+        reason: reason?.explanation || fallbackReason,
+        strategy: reason?.strategy || 'item-based',
+        title: m?.title || undefined,
+        artist: m?.artist || undefined,
+        source,
+        songId,
+      }
+    }
     for (const r of sorted) {
       if (out.length >= limit) break
       if (exclude(r.itemId)) continue
@@ -208,13 +233,7 @@ export class RecommendationEngine {
         m.tags.some(t => (usedTag.get(t) ?? 0) > out.length - window)
       )
       if (tooHot && sorted.length > limit) continue
-      const reason = r.reasons?.[0]
-      out.push({
-        itemId: r.itemId,
-        score: Number(r.score.toFixed(3)),
-        reason: reason?.explanation || '基于你的收听口味',
-        strategy: reason?.strategy || 'item-based',
-      })
+      out.push(toResult(r, '基于你的收听口味'))
       if (m) {
         usedArtist.set(m.artist, out.length)
         for (const t of m.tags) usedTag.set(t, out.length)
@@ -225,13 +244,7 @@ export class RecommendationEngine {
       for (const r of sorted) {
         if (out.length >= limit) break
         if (exclude(r.itemId) || out.some(x => x.itemId === r.itemId)) continue
-        const reason = r.reasons?.[0]
-        out.push({
-          itemId: r.itemId,
-          score: Number(r.score.toFixed(3)),
-          reason: reason?.explanation || '为你精选',
-          strategy: reason?.strategy || 'popular',
-        })
+        out.push(toResult(r, '为你精选'))
       }
     }
     return out

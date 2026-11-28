@@ -3,8 +3,7 @@
  * 数据源是本地 Library 快照（收藏/历史/不喜欢）；会员登录后走服务端全局 CF。
  */
 import { useEffect, useState } from 'react'
-import { RecommendClient, type RecommendResult } from '@lxmn/core'
-import type { MusicItem } from '@lxmn/core'
+import { RecommendClient, getSource, hasSource, listSources, type RecommendResult, type MusicItem } from '@lxmn/core'
 import { library } from './sync'
 
 export function useRecommend() {
@@ -25,7 +24,19 @@ export function useRecommend() {
       })
       client.setTrackIndex([...snap.favorites, ...snap.history] as MusicItem[])
       const results: RecommendResult[] = await client.daily(limit)
-      setItems(client.toItems(results))
+      // 本地库未命中的推荐曲目：多音源并发搜索解析（与搜索页同策略）
+      const ids = listSources().filter(id => hasSource(id) && Boolean(getSource(id).musicSearch))
+      const resolved = await client.toItems(results, async r => {
+        if (!r.title) return undefined
+        const q = r.artist ? `${r.title} ${r.artist}` : r.title
+        const hits = await Promise.all(ids.map(id => getSource(id).musicSearch!(q, 1, 5).catch(() => null)))
+        for (const hit of hits) {
+          const m = hit?.list.find(x => !r.source || x.source === r.source) ?? hit?.list[0]
+          if (m) return m
+        }
+        return undefined
+      })
+      setItems(resolved)
       setSource(token ? 'server' : 'local')
     } catch {
       setItems([])

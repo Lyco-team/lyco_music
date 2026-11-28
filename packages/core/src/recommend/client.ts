@@ -32,6 +32,9 @@ function itemKey(item: MusicItem): string {
   return `${item.source}:${item.songmid ?? item.id}`
 }
 
+/** 推荐结果 → 可播放曲目的解析器（本地库未命中时按标题/歌手去音源解析） */
+type ItemResolver = (result: RecommendResult) => MusicItem | undefined | Promise<MusicItem | undefined>
+
 export class RecommendClient {
   private engine = new RecommendationEngine()
   private opts: RecommendClientOptions
@@ -73,15 +76,49 @@ export class RecommendClient {
     this.serverItems = items
   }
 
-  /** 把推荐结果映射回 MusicItem，供播放器直接播放 */
-  toItems(results: RecommendResult[]): MusicItem[] {
+  /**
+   * 把推荐结果映射回 MusicItem，供播放器直接播放。
+   *
+   * 解析顺序（零信任、有 fallback）：
+   * 1. 本地曲目索引命中 → 直接用（含封面/播放信息）
+   * 2. 未命中时调用注入的 resolver（用 title/artist 去音源搜索解析）
+   * 3. 都没有 → 用推荐结果自带的元数据构造最小 MusicItem（可点播，音源会按需取流）
+   */
+  async toItems(results: RecommendResult[], resolver?: ItemResolver): Promise<MusicItem[]> {
     const index = new Map(this.serverItems.map(m => [itemKey(m), m]))
     const out: MusicItem[] = []
     for (const r of results) {
       const hit = index.get(r.itemId)
-      if (!hit) continue
-      // 把推荐理由挂上去，UI 可以显示「因为你听过 XX」
-      out.push({ ...hit, reason: r.reason, recommendScore: r.score, recommendStrategy: r.strategy } as MusicItem)
+      if (hit) {
+        out.push({ ...hit, reason: r.reason, recommendScore: r.score, recommendStrategy: r.strategy } as MusicItem)
+        continue
+      }
+      let resolved: MusicItem | undefined
+      if (resolver) {
+        try {
+          resolved = await resolver(r)
+        } catch {
+          // 单个推荐项的解析失败不影响整批（例如某音源超时）
+          resolved = undefined
+        }
+      }
+      if (resolved) {
+        out.push({ ...resolved, reason: r.reason, recommendScore: r.score, recommendStrategy: r.strategy } as MusicItem)
+        continue
+      }
+      // 最后兜底：从推荐结果元数据构造最小可播放项（音源按需取流）
+      if (r.title && r.source && r.songId !== undefined) {
+        out.push({
+          id: r.songId,
+          songmid: r.songId,
+          name: r.title,
+          singer: r.artist || '',
+          source: r.source as MusicItem['source'],
+          reason: r.reason,
+          recommendScore: r.score,
+          recommendStrategy: r.strategy,
+        } as MusicItem)
+      }
     }
     return out
   }

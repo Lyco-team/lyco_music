@@ -11,8 +11,10 @@
 import { ref, watch } from 'vue'
 import { RecommendClient, type RecommendResult, type MusicItem } from '@lxmn/core'
 import { library, useSync } from './sync'
+import { usePlayer } from './player'
 
 const { favorites, history, dislikes } = useSync()
+const player = usePlayer()
 
 const results = ref<RecommendResult[]>([])
 const items = ref<MusicItem[]>([])
@@ -53,7 +55,17 @@ async function refresh(limit = 20): Promise<void> {
     else pushLibrary()
     const list = await client!.daily(limit)
     results.value = list
-    items.value = client!.toItems(list)
+    // 本地库未命中的推荐曲目：用「歌名 + 歌手」去音源搜索解析封面/播放信息
+    items.value = await client!.toItems(list, async r => {
+      if (!r.title) return undefined
+      try {
+        const q = r.artist ? `${r.title} ${r.artist}` : r.title
+        const res = await player.search(q, 1, 5)
+        return res.list.find(m => !r.source || m.source === r.source) ?? res.list[0]
+      } catch {
+        return undefined
+      }
+    })
     source.value = token && base ? 'server' : 'local'
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
