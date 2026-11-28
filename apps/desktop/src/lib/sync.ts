@@ -49,6 +49,11 @@ export function useSync() {
   if (!wired) {
     wired = true
     library.subscribe(pull)
+    // 首屏修复：main.ts 的顶层 library.load() 不触发 emit，subscribe 注册的
+    // pull 收不到「加载完成」通知 → favorites/history 等响应式快照会一直为空，
+    // 直到用户做一次写操作。主动 load（已 loaded 时直接返回快照）后 pull 一次，
+    // 保证回到首页就能看到基于本地曲库的真实推荐。
+    void library.load().then(pull)
   }
 
   const server = computed(() => library.syncServer)

@@ -40,18 +40,26 @@ function rebuildClient(token: string, base: string): void {
 
 function pushLibrary(): void {
   if (!client) return
+  // 以 library.snapshot() 为准：不依赖 Vue ref 的 pull 时机（冷启动时
+  // library.load() 的 emit 可能早于 useRecommend 的 watch 注册）。
+  const snap = library.snapshot()
+  const favs = snap.favorites as MusicItem[]
+  const hist = snap.history as MusicItem[]
   client.setLibrary({
-    favorites: favorites.value.map(f => ({ ...f, addedAt: (f as { addedAt?: number }).addedAt || 0 })),
-    history: history.value.map(h => ({ ...h, playedAt: (h as { playedAt?: number }).playedAt || 0, playCount: (h as { playCount?: number }).playCount || 1 })),
-    dislikes: dislikes.value,
+    favorites: favs.map(f => ({ ...f, addedAt: (f as { addedAt?: number }).addedAt || 0 })),
+    history: hist.map(h => ({ ...h, playedAt: (h as { playedAt?: number }).playedAt || 0, playCount: (h as { playCount?: number }).playCount || 1 })),
+    dislikes: [...snap.dislikes],
+    playlistItems: snap.playlists.flatMap(p => p.items ?? []) as MusicItem[],
   })
-  client.setTrackIndex([...favorites.value, ...history.value] as MusicItem[])
+  client.setTrackIndex([...favs, ...hist] as MusicItem[])
 }
 
 async function refresh(limit = 20): Promise<void> {
   loading.value = true
   error.value = ''
   try {
+    // 确保库已载入（fail-safe：冷启动时 load 可能仍在进行）
+    await library.load()
     const token = await library.syncToken()
     const base = library.syncServer
     if (!client || token !== lastToken || base !== lastBase) rebuildClient(token, base)
@@ -83,7 +91,9 @@ async function refresh(limit = 20): Promise<void> {
 async function refreshPlaylists(limit = 9): Promise<void> {
   playlistsLoading.value = true
   try {
-    const pool = [...favorites.value, ...history.value] as MusicItem[]
+    await library.load()
+    const snap = library.snapshot()
+    const pool = [...snap.favorites, ...snap.history] as MusicItem[]
     playlists.value = await recommendPlaylists(
       pool,
       async (keyword, n) => {

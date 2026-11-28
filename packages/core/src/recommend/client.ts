@@ -17,6 +17,8 @@ export interface RecommendSource {
   favorites: (MusicItem & { addedAt?: number })[]
   history: (MusicItem & { playedAt?: number; playCount?: number })[]
   dislikes?: string[]
+  /** 歌单里的曲目（未收藏/未播放的，作为本地推荐候选池） */
+  playlistItems?: MusicItem[]
 }
 
 export interface RecommendClientOptions {
@@ -61,7 +63,9 @@ export class RecommendClient {
         dislikes: source.dislikes,
       },
     )
-    const meta: TrackMeta[] = [...source.favorites, ...source.history].map(m => ({
+    // 候选池含歌单曲目：favorites+history 既是 meta 又是 seen，内容兜底会
+    // 「无米下锅」。歌单里的歌未被收藏/播放 → 是合理的本地推荐候选。
+    const meta: TrackMeta[] = [...source.favorites, ...source.history, ...(source.playlistItems ?? [])].map(m => ({
       itemId: itemKey(m),
       title: m.name,
       artist: m.singer || '',

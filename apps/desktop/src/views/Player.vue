@@ -670,6 +670,7 @@ watch(
       similarClient.setLibrary({
         favorites: snap.favorites.map(f => ({ ...f, addedAt: (f as { addedAt?: number }).addedAt || 0 })),
         history: snap.history.map(h => ({ ...h, playedAt: (h as { playedAt?: number }).playedAt || 0, playCount: (h as { playCount?: number }).playCount || 1 })),
+        playlistItems: snap.playlists.flatMap(p => p.items ?? []) as MusicItem[],
       })
       similarClient.setTrackIndex([...snap.favorites, ...snap.history] as MusicItem[])
       const results = await similarClient.similar(t, 8)

@@ -102,6 +102,8 @@ export class RecommendationEngine {
   private meta = new Map<string, TrackMeta>()
   private now: number
   private opts: EngineOptions
+  /** 每个用户正向互动过的 itemId（用于内容兜底：按口味召回未听过的同类曲目） */
+  private likedByUser = new Map<string, Set<string>>()
 
   constructor(now = Date.now(), opts: EngineOptions = DEFAULT_ENGINE_OPTIONS) {
     this.now = now
@@ -137,6 +139,11 @@ export class RecommendationEngine {
       })
     this.engine.load(rows)
     for (const i of interactions) {
+      if (i.weight > 0) {
+        const set = this.likedByUser.get(i.userId) ?? new Set<string>()
+        set.add(i.itemId)
+        this.likedByUser.set(i.userId, set)
+      }
       if (i.artist || i.tags) {
         this.meta.set(i.itemId, {
           itemId: i.itemId,
@@ -175,7 +182,43 @@ export class RecommendationEngine {
             excludeItemIds: [...seenItemIds, ...raw.map(r => r.itemId)],
           }),
         ]
-    return this.diversify(pool, exclude, limit)
+    // 内容兜底：单用户本地库没有跨用户共现，CF/hybrid 都会是空。
+    // 用用户喜欢的歌手/标签，从本地曲目元数据里召回未听过的同类曲目。
+    const filled = pool.length >= limit ? pool : [...pool, ...this.contentFallback(userId, seenItemIds, limit - pool.length)]
+    return this.diversify(filled, exclude, limit)
+  }
+
+  /**
+   * 内容兜底：按用户已喜欢曲目的歌手/标签，召回本地曲库中未听过的同类曲目。
+   * 解决「单用户本地库 CF 无共现信号 → 每日推荐永远空」的冷启动缺口。
+   */
+  private contentFallback(userId: string, seen: Set<string>, limit: number): { itemId: string; score: number; reasons?: { strategy?: string; explanation?: string }[] }[] {
+    if (limit <= 0) return []
+    const liked = this.likedByUser.get(userId) ?? new Set<string>()
+    // 用户喜欢的歌手/标签集合
+    const artists = new Set<string>()
+    const tags = new Set<string>()
+    for (const id of liked) {
+      const m = this.meta.get(id)
+      if (!m) continue
+      if (m.artist) artists.add(m.artist)
+      for (const t of m.tags) tags.add(t)
+    }
+    if (!artists.size && !tags.size) return []
+    const out: { itemId: string; score: number; reasons?: { strategy?: string; explanation?: string }[] }[] = []
+    for (const [id, m] of this.meta) {
+      if (seen.has(id) || liked.has(id)) continue
+      const artistHit = m.artist && artists.has(m.artist)
+      const tagHit = m.tags.some(t => tags.has(t))
+      if (!artistHit && !tagHit) continue
+      const score = (artistHit ? 2 : 0) + (tagHit ? 1 : 0)
+      out.push({
+        itemId: id,
+        score,
+        reasons: [{ strategy: 'content-based', explanation: artistHit ? `和你喜欢的「${m.artist}」同类` : '符合你喜欢的风格' }],
+      })
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, limit)
   }
 
   /**
@@ -192,7 +235,34 @@ export class RecommendationEngine {
     const pool = session.length
       ? session
       : this.engine.recommendSession([seedItemId], { limit: limit * 3 })
-    return this.diversify(pool, exclude, limit)
+    // 内容兜底：以种子曲的歌手/标签召回同类（单用户本地库同样缺共现信号）
+    const seedMeta = this.meta.get(seedItemId)
+    const filled = pool.length >= limit ? pool : [...pool, ...this.similarByMeta(seedItemId, seedMeta, exclude, limit - pool.length)]
+    return this.diversify(filled, exclude, limit)
+  }
+
+  /** 内容相似兜底：按种子曲的歌手/标签召回本地同类曲目 */
+  private similarByMeta(
+    seedId: string,
+    seed: TrackMeta | undefined,
+    exclude: (id: string) => boolean,
+    limit: number,
+  ): { itemId: string; score: number; reasons?: { strategy?: string; explanation?: string }[] }[] {
+    if (limit <= 0 || !seed) return []
+    const out: { itemId: string; score: number; reasons?: { strategy?: string; explanation?: string }[] }[] = []
+    for (const [id, m] of this.meta) {
+      if (id === seedId || exclude(id)) continue
+      const artistHit = seed.artist && m.artist === seed.artist
+      const tagHit = m.tags.some(t => seed.tags.includes(t))
+      if (!artistHit && !tagHit) continue
+      const score = (artistHit ? 2 : 0) + (tagHit ? 1 : 0)
+      out.push({
+        itemId: id,
+        score,
+        reasons: [{ strategy: 'content-based', explanation: artistHit ? `同歌手「${m.artist}」` : '风格相近' }],
+      })
+    }
+    return out.sort((a, b) => b.score - a.score).slice(0, limit)
   }
 
   /** 多样性打散：同歌手/同标签间隔出现，避免连续刷屏 */

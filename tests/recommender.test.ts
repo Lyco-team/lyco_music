@@ -122,3 +122,38 @@ describe('信号构建', () => {
     expect(s.find(x => x.itemId === 'wy:3')?.weight).toBe(SIGNAL_WEIGHTS.dislike)
   })
 })
+
+describe('本地冷启动内容兜底（单用户稀疏库）', () => {
+  it('单用户 5 首收藏、无跨用户共现 → 仍能从本地元数据召回同类曲目', () => {
+    const e = new RecommendationEngine(NOW)
+    const all = [
+      song('wy:1', '周杰伦', ['华语', '流行']),
+      song('wy:2', '周杰伦', ['华语', '流行']),
+      song('wy:3', '五月天', ['华语', '摇滚']),
+      song('wy:4', '赵雷', ['民谣']),
+      song('wy:5', '朴树', ['民谣']),
+      song('wy:6', '周杰伦', ['华语', '流行']), // 未听过的同类
+      song('wy:7', '五月天', ['华语', '摇滚']), // 未听过的同类
+    ]
+    e.feedMeta(all)
+    e.load([
+      inter('solo', 'wy:1'), inter('solo', 'wy:2'),
+      inter('solo', 'wy:3'), inter('solo', 'wy:4'), inter('solo', 'wy:5'),
+    ])
+    const rec = e.recommend('solo', new Set(['wy:1', 'wy:2', 'wy:3', 'wy:4', 'wy:5']), 5)
+    expect(rec.length).toBeGreaterThan(0)
+    expect(rec.some(r => r.itemId === 'wy:6' || r.itemId === 'wy:7')).toBe(true)
+  })
+
+  it('相似歌曲内容兜底：种子曲同类召回', () => {
+    const e = new RecommendationEngine(NOW)
+    e.feedMeta([
+      song('wy:1', '周杰伦', ['华语']),
+      song('wy:2', '周杰伦', ['华语']),
+      song('wy:3', '五月天', ['摇滚']),
+    ])
+    e.load([inter('solo', 'wy:1'), inter('solo', 'wy:2')])
+    const rec = e.similar('wy:1', new Set(['wy:1']), 5)
+    expect(rec.some(r => r.itemId === 'wy:2')).toBe(true)
+  })
+})

@@ -21,6 +21,7 @@ export function useRecommend() {
   async function refresh(limit = 20): Promise<void> {
     setLoading(true)
     try {
+      await library.load()
       const snap = library.snapshot()
       const token = await library.syncToken().catch(() => '')
       const client = new RecommendClient({ user: token || 'local', token, baseUrl: library.syncServer })
@@ -28,6 +29,7 @@ export function useRecommend() {
         favorites: snap.favorites.map(f => ({ ...f, addedAt: (f as { addedAt?: number }).addedAt || 0 })),
         history: snap.history.map(h => ({ ...h, playedAt: (h as { playedAt?: number }).playedAt || 0, playCount: (h as { playCount?: number }).playCount || 1 })),
         dislikes: [...snap.dislikes],
+        playlistItems: snap.playlists.flatMap(p => p.items ?? []) as MusicItem[],
       })
       client.setTrackIndex([...snap.favorites, ...snap.history] as MusicItem[])
       const results: RecommendResult[] = await client.daily(limit)
@@ -56,6 +58,7 @@ export function useRecommend() {
   async function refreshPlaylists(limit = 9): Promise<void> {
     setPlaylistsLoading(true)
     try {
+      await library.load()
       const snap = library.snapshot()
       const pool = [...snap.favorites, ...snap.history] as MusicItem[]
       const list = await recommendPlaylists(
