@@ -1,0 +1,32 @@
+# 推荐服务器配置 —— 业务参数外置，改这里不用碰代码（lyco_dev 配置零硬编码）。
+# 加载失败（缺字段/类型错）时启动阶段立即抛出明确路径与字段名。
+
+[server]
+# 0 = 系统分配空闲端口；正式部署给固定端口
+port = 23332
+host = "127.0.0.1"
+
+[model]
+# 协同过滤半衰期（天）：越近的收听信号权重越高（抖音式）
+half_life_days = 45
+# 同步文档聚合模型的 TTL（秒）：TTL 内复用内存模型，过期重建
+cache_ttl_sec = 60
+# 单次推荐最多返回条数（上限，防刷）
+max_limit = 100
+# 召回池倍率：limit × 该值，供多样性打散后仍有足够候选
+recall_multiplier = 4
+# 参与"近期重复"打散的歌手/标签窗口大小
+diversity_window = 3
+
+# 行为基础权重：收藏 > 完整播放 > 切歌 > 不喜欢
+[model.signals]
+favorite = 5
+play = 2
+skip = -2
+dislike = -8
+
+[limits]
+# 单次 refresh 请求体上限（MB）
+max_body_mb = 16
+# 请求超时（毫秒）
+request_timeout_ms = 10000
