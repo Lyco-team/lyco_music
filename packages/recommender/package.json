@@ -1,0 +1,23 @@
+{
+  "name": "@lxmn/recommender",
+  "version": "0.2.64",
+  "description": "服务端推荐引擎：协同过滤 + 内容兜底 + 时间衰减 + 多样性打散",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE-nano-recommender"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "license": "Apache-2.0"
+}
