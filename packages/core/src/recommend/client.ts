@@ -41,6 +41,7 @@ export class RecommendClient {
   private engine = new RecommendationEngine()
   private opts: RecommendClientOptions
   private source: RecommendSource = { favorites: [], history: [] }
+  private contentPool: MusicItem[] = []
   private serverItems: MusicItem[] = []
   private lastError = ''
 
@@ -48,31 +49,47 @@ export class RecommendClient {
     this.opts = opts
   }
 
-  /** 更新本地曲库快照（收藏/历史/不喜欢变了就调） */
-  setLibrary(source: RecommendSource): void {
-    this.source = source
+  /**
+   * 注入全网内容池（榜单新歌/热歌）：作为推荐候选，让 CF 与内容兜底
+   * 能推荐「本地库里没有、但全网有人在听」的歌（新歌冷启动/探索）。
+   */
+  setContentPool(items: MusicItem[]): void {
+    this.contentPool = items
+    this.rebuildEngine()
+  }
+
+  /** 重建本地引擎：本地曲库 + 全网内容池一起喂 meta */
+  private rebuildEngine(): void {
+    const s = this.source
     const signals = signalsFromLibrary(
       this.opts.user,
       {
-        favorites: source.favorites.map(f => ({ itemId: itemKey(f), addedAt: Number(f.addedAt) || Date.now() })),
-        history: source.history.map(h => ({
+        favorites: s.favorites.map(f => ({ itemId: itemKey(f), addedAt: Number(f.addedAt) || Date.now() })),
+        history: s.history.map(h => ({
           itemId: itemKey(h),
           playedAt: Number(h.playedAt) || Date.now(),
           playCount: Number(h.playCount) || 1,
         })),
-        dislikes: source.dislikes,
+        dislikes: s.dislikes,
       },
     )
-    // 候选池含歌单曲目：favorites+history 既是 meta 又是 seen，内容兜底会
-    // 「无米下锅」。歌单里的歌未被收藏/播放 → 是合理的本地推荐候选。
-    const meta: TrackMeta[] = [...source.favorites, ...source.history, ...(source.playlistItems ?? [])].map(m => ({
+    // 候选池 = 本地曲库 + 歌单曲目 + 全网内容池；favorites+history 仍是 seen。
+    const all = [...s.favorites, ...s.history, ...(s.playlistItems ?? []), ...this.contentPool]
+    const meta: TrackMeta[] = all.map(m => ({
       itemId: itemKey(m),
       title: m.name,
       artist: m.singer || '',
       tags: [],
     }))
+    this.engine = new RecommendationEngine()
     this.engine.feedMeta(meta)
     this.engine.load(signals)
+  }
+
+  /** 更新本地曲库快照（收藏/历史/不喜欢变了就调） */
+  setLibrary(source: RecommendSource): void {
+    this.source = source
+    this.rebuildEngine()
   }
 
   /** 缓存服务端返回的 MusicItem（来自搜索结果） */

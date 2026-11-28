@@ -101,6 +101,7 @@ export default function HomeScreen({
   const {
     items: dailyItems, loading: dailyLoading, source: dailySource, refresh: refreshDaily,
     playlists: recommendedPlaylists, refreshPlaylists,
+    discoveryItems, discoveryLoading, refreshDiscovery,
   } = useRecommend()
 
   /**
@@ -292,6 +293,39 @@ export default function HomeScreen({
           <Text style={{ color: colors.fainter, paddingHorizontal: 20, fontSize: 13 }}>
             多听几首歌、收藏几首喜欢的，推荐会越来越懂你。
           </Text>
+        )}
+
+        {/* 新歌速递 · 全网探索：官方榜内容池，按口味排序，支持新歌冷启动 */}
+        <View style={{ paddingHorizontal: 20, marginTop: 26, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={{ color: colors.fg, fontSize: 17, fontWeight: '600' }}>新歌速递 · 全网探索</Text>
+          <Pressable onPress={() => void refreshDiscovery()} hitSlop={8} style={{ marginLeft: 'auto' }}>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>全网榜单 ↻</Text>
+          </Pressable>
+        </View>
+        {discoveryLoading ? (
+          <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+            <ActivityIndicator color={colors.accent} />
+          </View>
+        ) : discoveryItems.length ? (
+          <FlatList
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            data={discoveryItems.slice(0, 12)}
+            keyExtractor={(t, i) => t.source + '-' + String(t.songmid ?? t.id) + '-' + i}
+            contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
+            renderItem={({ item }) => (
+              <Pressable style={{ width: 110 }} onPress={() => void play(item, discoveryItems)}>
+                <CoverPlaceholder size={110} radius={8} uri={typeof item.picUrl === 'string' ? item.picUrl : undefined} />
+                <Text numberOfLines={1} style={{ color: colors.fg, fontSize: 13, marginTop: 6 }}>{item.name}</Text>
+                <Text numberOfLines={1} style={{ color: colors.fainter, fontSize: 11, marginTop: 2 }}>{item.singer}</Text>
+                {typeof (item as any).reason === 'string' ? (
+                  <Text numberOfLines={1} style={{ color: colors.accent, fontSize: 10, marginTop: 2 }}>{(item as any).reason}</Text>
+                ) : null}
+              </Pressable>
+            )}
+          />
+        ) : (
+          <Text style={{ color: colors.fainter, paddingHorizontal: 20, fontSize: 13 }}>暂时连不上榜单，稍后再试。</Text>
         )}
 
         {/* 猜你喜欢：真实搜索结果 */}

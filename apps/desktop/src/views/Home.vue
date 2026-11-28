@@ -14,6 +14,7 @@ const player = usePlayer()
 const {
   items: recommendItems, loading: recommendLoading, source: recommendSource, refresh: refreshRecommend,
   playlists: recommendedPlaylists, refreshPlaylists,
+  discoveryItems, discoveryLoading, refreshDiscovery,
 } = useRecommend()
 
 /** 展示用歌单：真实个性化推荐优先，空/失败时回退静态兜底（首页永不空白） */
@@ -64,6 +65,8 @@ onMounted(async () => {
   void refreshRecommend()
   // 拉个性化歌单推荐（口味关键词 → 搜歌单 → 重排）
   void refreshPlaylists()
+  // 拉全网探索（官方榜新歌/飙升/热歌，按口味排序 + 注入推荐候选池）
+  void refreshDiscovery()
 })
 
 function picFor(keyword: string, fallback: string): string {
@@ -131,6 +134,36 @@ function openPlaylist(title: string): void {
           class="group cursor-pointer rounded-lg bg-white/5 p-3 hover:bg-white/10"
           :title="String((song as any).reason || '')"
           @click="player.play(song, recommendItems)"
+        >
+          <div class="relative mb-2 aspect-square w-full overflow-hidden rounded">
+            <img :src="song.picUrl || './art/playlist-default.jpg'" :alt="song.name" class="h-full w-full object-cover" loading="lazy" />
+            <span class="absolute bottom-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white/80">▶</span>
+          </div>
+          <div class="truncate text-[14px] text-ncm-fg">{{ song.name }}</div>
+          <div class="mt-0.5 truncate text-[12px] text-ncm-faint">{{ song.singer }}</div>
+          <div v-if="(song as any).reason" class="mt-1 truncate text-[11px] text-ncm-accent/80">{{ (song as any).reason }}</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 新歌速递 · 全网探索（榜单内容池 + 口味排序） ============ -->
+    <section class="mt-[43px]">
+      <div class="mb-[18px] flex items-center gap-2">
+        <h2 class="text-[24px] font-bold leading-8 text-ncm-fg">新歌速递 · 全网探索</h2>
+        <span class="rounded-full bg-ncm-accent/10 px-2 py-[2px] text-[12px] text-ncm-accent">全网榜单</span>
+        <div class="flex-1" />
+        <button type="button" class="text-[15px] text-ncm-faint hover:text-ncm-accent" aria-label="换一批" @click="refreshDiscovery()">↻ 换一批</button>
+      </div>
+
+      <p v-if="discoveryLoading" class="text-[14px] text-ncm-faint">正在拉取全网新歌榜…</p>
+      <p v-else-if="!discoveryItems.length" class="text-[14px] text-ncm-faint">暂时连不上榜单，稍后再试。</p>
+      <div v-else class="grid grid-cols-5 gap-x-5 gap-y-4">
+        <div
+          v-for="(song, i) in discoveryItems.slice(0, 10)"
+          :key="String(song.source) + '-' + String(song.songmid ?? song.id) + '-' + i"
+          class="group cursor-pointer rounded-lg bg-white/5 p-3 hover:bg-white/10"
+          :title="String((song as any).reason || '')"
+          @click="player.play(song, discoveryItems)"
         >
           <div class="relative mb-2 aspect-square w-full overflow-hidden rounded">
             <img :src="song.picUrl || './art/playlist-default.jpg'" :alt="song.name" class="h-full w-full object-cover" loading="lazy" />
