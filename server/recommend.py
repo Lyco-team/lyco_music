@@ -19,6 +19,9 @@ from urllib import request, parse
 from fastapi import Header, HTTPException, Request
 
 RECOMMENDER_URL = os.environ.get("RECOMMENDER_URL", "http://127.0.0.1:23332").rstrip("/")
+# 生产级 Node 服务器强制 Bearer 鉴权（缺令牌 fail-fast）。FastAPI 侧作为唯一
+# 可信中转，把令牌放在环境变量里转发，绝不下发给客户端（最小攻击面）。
+RECOMMEND_TOKEN = os.environ.get("RECOMMEND_TOKEN", "").strip()
 
 
 def _entitlement(db, authorization):
@@ -82,11 +85,14 @@ def _all_sync_docs(db):
 def _call(path, method="GET", body=None):
     url = RECOMMENDER_URL + path
     data = None if body is None else __import__("json").dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    if RECOMMEND_TOKEN:
+        headers["Authorization"] = "Bearer " + RECOMMEND_TOKEN
     req = request.Request(
         url,
         data=data,
         method=method,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
     try:
         with request.urlopen(req, timeout=10) as resp:
