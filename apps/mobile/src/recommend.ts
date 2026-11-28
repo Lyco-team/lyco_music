@@ -3,13 +3,20 @@
  * 数据源是本地 Library 快照（收藏/历史/不喜欢）；会员登录后走服务端全局 CF。
  */
 import { useEffect, useState } from 'react'
-import { RecommendClient, getSource, hasSource, listSources, type RecommendResult, type MusicItem } from '@lxmn/core'
+import {
+  RecommendClient, recommendPlaylists, searchWyPlaylists,
+  getSource, hasSource, listSources,
+  type RecommendResult, type RankedPlaylist, type MusicItem,
+} from '@lxmn/core'
 import { library } from './sync'
 
 export function useRecommend() {
   const [items, setItems] = useState<MusicItem[]>([])
   const [loading, setLoading] = useState(true)
   const [source, setSource] = useState<'server' | 'local'>('local')
+  /** 个性化歌单推荐（口味驱动） */
+  const [playlists, setPlaylists] = useState<RankedPlaylist[]>([])
+  const [playlistsLoading, setPlaylistsLoading] = useState(true)
 
   async function refresh(limit = 20): Promise<void> {
     setLoading(true)
@@ -45,7 +52,35 @@ export function useRecommend() {
     }
   }
 
-  useEffect(() => { void refresh() }, [])
+  /** 个性化歌单推荐：口味关键词 → 搜歌单 → 口味+热度重排 */
+  async function refreshPlaylists(limit = 9): Promise<void> {
+    setPlaylistsLoading(true)
+    try {
+      const snap = library.snapshot()
+      const pool = [...snap.favorites, ...snap.history] as MusicItem[]
+      const list = await recommendPlaylists(
+        pool,
+        async (keyword, n) => {
+          const r = await searchWyPlaylists(keyword, 1, n)
+          return r.list.map(p => ({
+            id: p.id, name: p.name, cover: p.cover,
+            trackCount: p.trackCount, playCount: p.playCount, creator: p.creator,
+          }))
+        },
+        { limit },
+      )
+      setPlaylists(list)
+    } catch {
+      setPlaylists([])
+    } finally {
+      setPlaylistsLoading(false)
+    }
+  }
 
-  return { items, loading, source, refresh }
+  useEffect(() => {
+    void refresh()
+    void refreshPlaylists()
+  }, [])
+
+  return { items, loading, source, refresh, playlists, playlistsLoading, refreshPlaylists }
 }

@@ -105,7 +105,8 @@ describe('desktop UI parity feat: 100% changed-surface coverage', () => {
     expect(home).toContain('playlistsRow')
     expect(home).toContain('scrollRow(channelsRow, -1)')
     expect(home).toContain('scrollRow(channelsRow, 1)')
-    expect(home).toContain('v-for="pl in playlists"')
+    // 歌单已改为个性化推荐（displayPlaylists 为真实推荐，空时回退静态列表）
+    expect(home).toMatch(/v-for="pl in (playlists|displayPlaylists)"/)
     expect(home).toContain('v-for="a in activities"')
 
     const channel = read('apps/desktop/src/components/ui/ChannelCard.vue')

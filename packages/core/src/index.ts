@@ -28,7 +28,8 @@ export * from './text/s2t'
 export * from './text/comment'
 export * from './i18n'
 export * from './recommend/client'
-export type { RecommendResult, TrackMeta } from '@lxmn/recommender'
+export * from './recommend/playlists'
+export type { RecommendResult, TrackMeta, RankedPlaylist } from '@lxmn/recommender'
 
 export const CORE_VERSION = '0.2.64'
 

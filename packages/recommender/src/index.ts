@@ -2,3 +2,5 @@ export { RecommendationEngine, SIGNAL_WEIGHTS, timeDecay, signalsFromLibrary, DE
 export type { EngineOptions, RecommendInteraction, TrackMeta, RecommendResult } from './engine.js'
 export { RecommendService } from './service.js'
 export type { SyncDocument, ServiceOptions } from './service.js'
+export { rankPlaylists, extractTastes } from './playlist.js'
+export type { PlaylistCandidate, TasteKeyword, RankedPlaylist } from './playlist.js'

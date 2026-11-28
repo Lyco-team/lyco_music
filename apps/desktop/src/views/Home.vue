@@ -11,7 +11,19 @@ import ActivityBanner from '@/components/ui/ActivityBanner.vue'
 
 const { t } = useI18n()
 const player = usePlayer()
-const { items: recommendItems, loading: recommendLoading, source: recommendSource, refresh: refreshRecommend } = useRecommend()
+const {
+  items: recommendItems, loading: recommendLoading, source: recommendSource, refresh: refreshRecommend,
+  playlists: recommendedPlaylists, refreshPlaylists,
+} = useRecommend()
+
+/** 展示用歌单：真实个性化推荐优先，空/失败时回退静态兜底（首页永不空白） */
+const fallbackPlaylists = [
+  '华语流行精选', '轻音乐助眠', '深夜电台', '电子舞曲', '摇滚经典',
+  '民谣故事', '古典名曲', '爵士夜曲', '影视原声',
+].map(title => ({ id: `fallback-${title}`, title, cover: '', plays: 0 }))
+const displayPlaylists = computed(() => recommendedPlaylists.value.length
+  ? recommendedPlaylists.value.map(p => ({ id: p.id, title: p.name, cover: p.cover, plays: p.playCount, reason: p.reason }))
+  : fallbackPlaylists)
 
 /**
  * 首页「推荐」—— 实测规格：
@@ -44,12 +56,14 @@ async function fillCover(key: string): Promise<void> {
 
 onMounted(async () => {
   const channelKeys = [...new Set(channels.value.map(c => c.keyword))]
-  const rest = [...new Set(playlists.map(p => p.title))].filter(k => !channelKeys.includes(k))
+  const rest = [...new Set(fallbackPlaylists.map(p => p.title))].filter(k => !channelKeys.includes(k))
   await Promise.all(channelKeys.map(fillCover))
   loaded.value = true
   void Promise.all(rest.map(fillCover))
   // 拉真实个性化推荐（服务端全局 CF，未登录回退本地引擎）
   void refreshRecommend()
+  // 拉个性化歌单推荐（口味关键词 → 搜歌单 → 重排）
+  void refreshPlaylists()
 })
 
 function picFor(keyword: string, fallback: string): string {
@@ -64,11 +78,6 @@ function scrollRow(el: HTMLElement | null, dir: -1 | 1): void {
   el?.scrollBy({ left: dir * 454, behavior: 'smooth' })
 }
 
-const playCounts = [183420, 96218, 75430, 128900, 63150, 88420, 47260, 115800, 59310]
-const playlists = [
-  '华语流行精选', '轻音乐助眠', '深夜电台', '电子舞曲', '摇滚经典',
-  '民谣故事', '古典名曲', '爵士夜曲', '影视原声',
-].map((title, i) => ({ id: i, title, plays: playCounts[i] ?? 0 }))
 
 const activities = ['新歌抢先听', '会员福利社', '音乐人计划', '线下演出'].map((title, i) => ({
   id: i,
@@ -140,15 +149,15 @@ function openPlaylist(title: string): void {
         <h2 class="text-[24px] font-bold leading-8 text-ncm-fg">推荐歌单</h2>
         <span class="text-[20px] leading-8 text-ncm-fainter">›</span>
         <div class="flex-1" />
-        <button type="button" class="text-[15px] text-ncm-faint hover:text-ncm-accent" aria-label="刷新">↻</button>
+        <button type="button" class="text-[15px] text-ncm-faint hover:text-ncm-accent" aria-label="刷新" @click="refreshPlaylists()">↻</button>
       </div>
 
       <div ref="playlistsRow" class="no-scrollbar flex gap-5 overflow-x-auto scroll-smooth pb-1">
         <PlaylistCard
-          v-for="pl in playlists"
+          v-for="pl in displayPlaylists"
           :key="pl.id"
           :title="pl.title"
-          :cover="picFor(pl.title, './art/playlist-default.jpg')"
+          :cover="pl.cover || picFor(pl.title, './art/playlist-default.jpg')"
           :plays="pl.plays"
           @open="openPlaylist(pl.title)"
         />

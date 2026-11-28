@@ -98,7 +98,10 @@ export default function HomeScreen({
   const [covers, setCovers] = useState<Record<number, string>>({})
   const st = usePlayerState()
   const currentId = st.queue[st.index]?.songmid
-  const { items: dailyItems, loading: dailyLoading, source: dailySource, refresh: refreshDaily } = useRecommend()
+  const {
+    items: dailyItems, loading: dailyLoading, source: dailySource, refresh: refreshDaily,
+    playlists: recommendedPlaylists, refreshPlaylists,
+  } = useRecommend()
 
   /**
    * 首页封面缓存（和桌面端同一套思路）。
@@ -229,20 +232,31 @@ export default function HomeScreen({
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
-          data={PLAYLISTS}
-          keyExtractor={i => String(i.id)}
+          data={(recommendedPlaylists.length
+            ? recommendedPlaylists.map(p => ({
+                id: String(p.id), keyword: p.name,
+                titleKey: '', title: p.name,
+                cover: p.cover, plays: p.playCount, reason: p.reason, fallbackId: 0,
+              }))
+            : PLAYLISTS.map(p => ({
+                ...p, id: `fallback-${p.id}`, cover: '', plays: 0, title: '', reason: '', fallbackId: p.id,
+              }))) as Array<{
+                id: string; keyword: string; titleKey: string; title: string
+                cover: string; plays: number; reason: string; fallbackId: number
+              }>}
+          keyExtractor={i => i.id}
           contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
           renderItem={({ item }) => (
             <Pressable
               style={{ width: 140 }}
               onPress={() => (onOpenDiscover ?? onOpenSearch)?.(item.keyword)}
             >
-              <CoverPlaceholder size={140} radius={8} uri={covers[item.id]} />
+              <CoverPlaceholder size={140} radius={8} uri={item.cover || covers[item.fallbackId]} />
               <Text numberOfLines={2} style={{ color: colors.fg, fontSize: 13, lineHeight: 18, marginTop: 8 }}>
-                {tr(item.titleKey)}
+                {item.title || tr(item.titleKey)}
               </Text>
               <Text numberOfLines={1} style={{ color: colors.fainter, fontSize: 11, marginTop: 3 }}>
-                {tf('mobile.home.find', { q: item.keyword })}
+                {item.plays ? `${(item.plays / 10000).toFixed(1)}万播放` : item.reason || tf('mobile.home.find', { q: item.keyword })}
               </Text>
             </Pressable>
           )}

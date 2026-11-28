@@ -9,7 +9,7 @@
  * UI 拿到的是真实推荐结果（带推荐理由），不再是写死的关键词。
  */
 import { ref, watch } from 'vue'
-import { RecommendClient, type RecommendResult, type MusicItem } from '@lxmn/core'
+import { RecommendClient, recommendPlaylists, searchWyPlaylists, type RecommendResult, type MusicItem, type RankedPlaylist } from '@lxmn/core'
 import { library, useSync } from './sync'
 import { usePlayer } from './player'
 
@@ -22,6 +22,9 @@ const loading = ref(false)
 const error = ref('')
 /** 推荐来源：server=服务端全局 CF / local=本地引擎 */
 const source = ref<'server' | 'local'>('local')
+/** 个性化歌单推荐（口味驱动，替换写死列表） */
+const playlists = ref<RankedPlaylist[]>([])
+const playlistsLoading = ref(false)
 
 let client: RecommendClient | null = null
 let wired = false
@@ -76,11 +79,37 @@ async function refresh(limit = 20): Promise<void> {
   }
 }
 
+/** 个性化歌单推荐：口味关键词 → 搜歌单 → 口味+热度重排 */
+async function refreshPlaylists(limit = 9): Promise<void> {
+  playlistsLoading.value = true
+  try {
+    const pool = [...favorites.value, ...history.value] as MusicItem[]
+    playlists.value = await recommendPlaylists(
+      pool,
+      async (keyword, n) => {
+        const r = await searchWyPlaylists(keyword, 1, n)
+        return r.list.map(p => ({
+          id: p.id, name: p.name, cover: p.cover,
+          trackCount: p.trackCount, playCount: p.playCount, creator: p.creator,
+        }))
+      },
+      { limit },
+    )
+  } catch {
+    playlists.value = []
+  } finally {
+    playlistsLoading.value = false
+  }
+}
+
 export function useRecommend() {
   if (!wired) {
     wired = true
     // 收藏/历史/不喜欢变化时，重新拉推荐（真正「随口味变化」）
-    watch([favorites, history, dislikes], () => { void refresh() }, { deep: false })
+    watch([favorites, history, dislikes], () => {
+      void refresh()
+      void refreshPlaylists()
+    }, { deep: false })
   }
-  return { results, items, loading, error, source, refresh }
+  return { results, items, loading, error, source, refresh, playlists, playlistsLoading, refreshPlaylists }
 }
