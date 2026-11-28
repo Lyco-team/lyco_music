@@ -3,11 +3,15 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { coverFor } from '@/lib/covers'
 import { useI18n } from '@/lib/i18n'
+import { usePlayer } from '@/lib/player'
+import { useRecommend } from '@/lib/recommend'
 import ChannelCard from '@/components/ui/ChannelCard.vue'
 import PlaylistCard from '@/components/ui/PlaylistCard.vue'
 import ActivityBanner from '@/components/ui/ActivityBanner.vue'
 
 const { t } = useI18n()
+const player = usePlayer()
+const { items: recommendItems, loading: recommendLoading, source: recommendSource, refresh: refreshRecommend } = useRecommend()
 
 /**
  * 首页「推荐」—— 实测规格：
@@ -44,6 +48,8 @@ onMounted(async () => {
   await Promise.all(channelKeys.map(fillCover))
   loaded.value = true
   void Promise.all(rest.map(fillCover))
+  // 拉真实个性化推荐（服务端全局 CF，未登录回退本地引擎）
+  void refreshRecommend()
 })
 
 function picFor(keyword: string, fallback: string): string {
@@ -92,6 +98,40 @@ function openPlaylist(title: string): void {
 
       <button type="button" class="absolute -left-9 top-1/2 -translate-y-1/2 text-[26px] text-[#b9bfca] hover:text-ncm-accent" aria-label="上一组" @click="scrollRow(channelsRow, -1)">‹</button>
       <button type="button" class="absolute -right-9 top-1/2 -translate-y-1/2 text-[26px] text-[#b9bfca] hover:text-ncm-accent" aria-label="下一组" @click="scrollRow(channelsRow, 1)">›</button>
+    </section>
+
+    <!-- ============ 每日推荐 · 为你而选（真实协同过滤） ============ -->
+    <section class="mt-[43px]">
+      <div class="mb-[18px] flex items-center gap-2">
+        <h2 class="text-[24px] font-bold leading-8 text-ncm-fg">每日推荐 · 为你而选</h2>
+        <span class="rounded-full bg-ncm-accent/10 px-2 py-[2px] text-[12px] text-ncm-accent">
+          {{ recommendSource === 'server' ? '个性化' : '本地推荐' }}
+        </span>
+        <div class="flex-1" />
+        <button type="button" class="text-[15px] text-ncm-faint hover:text-ncm-accent" aria-label="换一批" @click="refreshRecommend()">↻ 换一批</button>
+      </div>
+
+      <p v-if="recommendLoading" class="text-[14px] text-ncm-faint">正在根据你的口味生成推荐…</p>
+      <p v-else-if="!recommendItems.length" class="text-[14px] text-ncm-faint">
+        多听几首歌、收藏几首喜欢的，推荐会越来越懂你。
+      </p>
+      <div v-else class="grid grid-cols-5 gap-x-5 gap-y-4">
+        <div
+          v-for="(song, i) in recommendItems.slice(0, 10)"
+          :key="String(song.source) + '-' + String(song.songmid ?? song.id) + '-' + i"
+          class="group cursor-pointer rounded-lg bg-white/5 p-3 hover:bg-white/10"
+          :title="String((song as any).reason || '')"
+          @click="player.play(song, recommendItems)"
+        >
+          <div class="relative mb-2 aspect-square w-full overflow-hidden rounded">
+            <img :src="song.picUrl || './art/playlist-default.jpg'" :alt="song.name" class="h-full w-full object-cover" loading="lazy" />
+            <span class="absolute bottom-1 right-1 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white/80">▶</span>
+          </div>
+          <div class="truncate text-[14px] text-ncm-fg">{{ song.name }}</div>
+          <div class="mt-0.5 truncate text-[12px] text-ncm-faint">{{ song.singer }}</div>
+          <div v-if="(song as any).reason" class="mt-1 truncate text-[11px] text-ncm-accent/80">{{ (song as any).reason }}</div>
+        </div>
+      </div>
     </section>
 
     <!-- ============ 推荐歌单：9 列，封面 156x157 ============ -->

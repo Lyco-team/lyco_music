@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react'
 import { ActivityIndicator, FlatList, Image, Pressable, ScrollView, Text, View } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { getSource, hasSource, listSources, type MusicItem } from '@lxmn/core'
+import { useRecommend } from '../recommend'
 import { Logo } from '../components/Icons'
 import { picKey } from '../lib/picKey'
 import { play, usePlayerState } from '../player'
@@ -97,6 +98,7 @@ export default function HomeScreen({
   const [covers, setCovers] = useState<Record<number, string>>({})
   const st = usePlayerState()
   const currentId = st.queue[st.index]?.songmid
+  const { items: dailyItems, loading: dailyLoading, source: dailySource, refresh: refreshDaily } = useRecommend()
 
   /**
    * 首页封面缓存（和桌面端同一套思路）。
@@ -245,6 +247,38 @@ export default function HomeScreen({
             </Pressable>
           )}
         />
+
+        {/* 每日推荐 · 为你而选：真实个性化推荐（服务端全局 CF，未登录回退本地） */}
+        <View style={{ paddingHorizontal: 20, marginTop: 26, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={{ color: colors.fg, fontSize: 17, fontWeight: '600' }}>每日推荐 · 为你而选</Text>
+          <Pressable onPress={() => void refreshDaily()} hitSlop={8} style={{ marginLeft: 'auto' }}>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>{dailySource === 'server' ? '个性化 ↻' : '本地推荐 ↻'}</Text>
+          </Pressable>
+        </View>
+        {dailyLoading ? (
+          <View style={{ paddingVertical: 20, alignItems: 'center' }}>
+            <ActivityIndicator color={colors.accent} />
+          </View>
+        ) : dailyItems.length ? (
+          <FlatList
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            data={dailyItems.slice(0, 12)}
+            keyExtractor={(t, i) => t.source + '-' + String(t.songmid ?? t.id) + '-' + i}
+            contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
+            renderItem={({ item }) => (
+              <Pressable style={{ width: 110 }} onPress={() => void play(item, dailyItems)}>
+                <CoverPlaceholder size={110} radius={8} uri={typeof item.picUrl === 'string' ? item.picUrl : undefined} />
+                <Text numberOfLines={1} style={{ color: colors.fg, fontSize: 13, marginTop: 6 }}>{item.name}</Text>
+                <Text numberOfLines={1} style={{ color: colors.fainter, fontSize: 11, marginTop: 2 }}>{item.singer}</Text>
+              </Pressable>
+            )}
+          />
+        ) : (
+          <Text style={{ color: colors.fainter, paddingHorizontal: 20, fontSize: 13 }}>
+            多听几首歌、收藏几首喜欢的，推荐会越来越懂你。
+          </Text>
+        )}
 
         {/* 猜你喜欢：真实搜索结果 */}
         <View style={{ paddingHorizontal: 20, marginTop: 26, marginBottom: 10 }}>
