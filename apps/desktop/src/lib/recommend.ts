@@ -128,7 +128,7 @@ async function refreshPlaylists(limit = 9): Promise<void> {
  * 全网探索：拉官方榜（新歌/飙升/热歌）→ 按口味排序 → 注入引擎内容池。
  * 失败降级：榜单全挂也只让探索区空，不影响每日推荐主流程。
  */
-async function refreshDiscovery(limit = 24): Promise<void> {
+async function refreshDiscovery(limit = 36): Promise<void> {
   discoveryLoading.value = true
   try {
     await library.load()

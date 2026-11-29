@@ -89,7 +89,7 @@ export function useRecommend() {
   }
 
   /** 全网探索：拉官方榜 → 按口味排序 → 注入内容池缓存 → 重拉每日推荐 */
-  async function refreshDiscovery(limit = 24): Promise<void> {
+  async function refreshDiscovery(limit = 36): Promise<void> {
     setDiscoveryLoading(true)
     try {
       await library.load()

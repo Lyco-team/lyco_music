@@ -193,7 +193,7 @@ function openPlaylist(title: string): void {
       </div>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         <button
-          v-for="b in WY_BOARDS.slice(0, 8)"
+          v-for="b in WY_BOARDS"
           :key="b.id"
           type="button"
           class="rounded-xl border border-ncm-divider p-4 text-left transition-all hover:border-ncm-accent/60 hover:bg-ncm-accent/5"

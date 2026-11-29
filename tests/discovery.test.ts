@@ -55,18 +55,39 @@ import { DISCOVERY_BOARDS } from '../packages/core/src/recommend/discovery.js'
 import { WY_BOARDS } from '../packages/core/src/sources/wy/playlist.js'
 
 describe('探索榜单清单（单一事实来源）', () => {
-  it('桌面/移动共用的榜单至少 10 个，覆盖多种曲风', () => {
-    expect(DISCOVERY_BOARDS.length).toBeGreaterThanOrEqual(10)
+  it('覆盖全部 18 个官方榜（与 WY_BOARDS 一一对应）', () => {
+    expect(DISCOVERY_BOARDS.length).toBe(WY_BOARDS.length)
+    const ids = new Set(DISCOVERY_BOARDS.map(b => b.id))
+    for (const b of WY_BOARDS) expect(ids.has(b.id)).toBe(true)
   })
 
-  it('榜单 id 无重复，且都能在内核 WY_BOARDS 里找到', () => {
+  it('榜单 id 无重复', () => {
     const ids = DISCOVERY_BOARDS.map(b => b.id)
     expect(new Set(ids).size).toBe(ids.length)
-    const known = new Set(WY_BOARDS.map(b => b.id))
-    for (const id of ids) expect(known.has(id)).toBe(true)
   })
 
   it('kind 只允许 new/rising/hot', () => {
     for (const b of DISCOVERY_BOARDS) expect(['new', 'rising', 'hot']).toContain(b.kind)
+  })
+})
+
+import { discoverTracks } from '../packages/core/src/recommend/discovery.js'
+
+describe('discoverTracks 并发抓取与失败隔离', () => {
+  it('单个榜失败不影响其它榜（allSettled 语义 + 并发受限）', async () => {
+    const boards = [
+      { id: 'a', name: 'A', kind: 'new' as const },
+      { id: 'b', name: 'B', kind: 'hot' as const },
+      { id: 'c', name: 'C', kind: 'hot' as const },
+    ]
+    const fetcher = async (id: string) => {
+      if (id === 'b') throw new Error('boom')
+      return { name: id, tracks: [{ source: 'wy', songmid: id, name: '歌' + id, singer: '歌手' } as never] }
+    }
+    const out = await discoverTracks(boards, fetcher, [], { limit: 10 })
+    const ids = out.map(t => t.itemId)
+    expect(ids).toContain('wy:a')
+    expect(ids).toContain('wy:c')
+    expect(ids).not.toContain('wy:b')
   })
 })
