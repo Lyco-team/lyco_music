@@ -298,8 +298,11 @@ export default function HomeScreen({
         {/* 新歌速递 · 全网探索：官方榜内容池，按口味排序，支持新歌冷启动 */}
         <View style={{ paddingHorizontal: 20, marginTop: 26, marginBottom: 10, flexDirection: 'row', alignItems: 'center' }}>
           <Text style={{ color: colors.fg, fontSize: 17, fontWeight: '600' }}>新歌速递 · 全网探索</Text>
-          <Pressable onPress={() => void refreshDiscovery()} hitSlop={8} style={{ marginLeft: 'auto' }}>
-            <Text style={{ color: colors.muted, fontSize: 13 }}>全网榜单 ↻</Text>
+          <Pressable onPress={() => onOpenDiscover?.()} hitSlop={8} style={{ marginLeft: 'auto' }}>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>全部榜单 ›</Text>
+          </Pressable>
+          <Pressable onPress={() => void refreshDiscovery()} hitSlop={8} style={{ marginLeft: 12 }}>
+            <Text style={{ color: colors.muted, fontSize: 13 }}>↻</Text>
           </Pressable>
         </View>
         {discoveryLoading ? (
@@ -310,7 +313,7 @@ export default function HomeScreen({
           <FlatList
             horizontal
             showsHorizontalScrollIndicator={false}
-            data={discoveryItems.slice(0, 12)}
+            data={discoveryItems.slice(0, 20)}
             keyExtractor={(t, i) => t.source + '-' + String(t.songmid ?? t.id) + '-' + i}
             contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
             renderItem={({ item }) => (

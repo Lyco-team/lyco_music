@@ -50,3 +50,23 @@ describe('全网探索内容池排序', () => {
     expect(hot.reason).not.toContain('新歌')
   })
 })
+
+import { DISCOVERY_BOARDS } from '../packages/core/src/recommend/discovery.js'
+import { WY_BOARDS } from '../packages/core/src/sources/wy/playlist.js'
+
+describe('探索榜单清单（单一事实来源）', () => {
+  it('桌面/移动共用的榜单至少 10 个，覆盖多种曲风', () => {
+    expect(DISCOVERY_BOARDS.length).toBeGreaterThanOrEqual(10)
+  })
+
+  it('榜单 id 无重复，且都能在内核 WY_BOARDS 里找到', () => {
+    const ids = DISCOVERY_BOARDS.map(b => b.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    const known = new Set(WY_BOARDS.map(b => b.id))
+    for (const id of ids) expect(known.has(id)).toBe(true)
+  })
+
+  it('kind 只允许 new/rising/hot', () => {
+    for (const b of DISCOVERY_BOARDS) expect(['new', 'rising', 'hot']).toContain(b.kind)
+  })
+})

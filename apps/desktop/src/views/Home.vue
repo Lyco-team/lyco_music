@@ -5,6 +5,7 @@ import { coverFor } from '@/lib/covers'
 import { useI18n } from '@/lib/i18n'
 import { usePlayer } from '@/lib/player'
 import { useRecommend } from '@/lib/recommend'
+import { WY_BOARDS } from '@lxmn/core'
 import ChannelCard from '@/components/ui/ChannelCard.vue'
 import PlaylistCard from '@/components/ui/PlaylistCard.vue'
 import ActivityBanner from '@/components/ui/ActivityBanner.vue'
@@ -75,6 +76,11 @@ function picFor(keyword: string, fallback: string): string {
 
 function openChannel(keyword: string): void {
   void router.push({ name: 'search', query: { q: keyword } })
+}
+
+/** 打开发现页的排行榜（全部 18 个官方榜） */
+function openBoards(): void {
+  void router.push({ name: 'discover' })
 }
 
 function scrollRow(el: HTMLElement | null, dir: -1 | 1): void {
@@ -152,6 +158,7 @@ function openPlaylist(title: string): void {
         <h2 class="text-[24px] font-bold leading-8 text-ncm-fg">新歌速递 · 全网探索</h2>
         <span class="rounded-full bg-ncm-accent/10 px-2 py-[2px] text-[12px] text-ncm-accent">全网榜单</span>
         <div class="flex-1" />
+        <button type="button" class="mr-4 text-[15px] text-ncm-faint hover:text-ncm-accent" @click="openBoards()">全部榜单 ›</button>
         <button type="button" class="text-[15px] text-ncm-faint hover:text-ncm-accent" aria-label="换一批" @click="refreshDiscovery()">↻ 换一批</button>
       </div>
 
@@ -159,7 +166,7 @@ function openPlaylist(title: string): void {
       <p v-else-if="!discoveryItems.length" class="text-[14px] text-ncm-faint">暂时连不上榜单，稍后再试。</p>
       <div v-else class="grid grid-cols-5 gap-x-5 gap-y-4">
         <div
-          v-for="(song, i) in discoveryItems.slice(0, 10)"
+          v-for="(song, i) in discoveryItems.slice(0, 20)"
           :key="String(song.source) + '-' + String(song.songmid ?? song.id) + '-' + i"
           class="group cursor-pointer rounded-lg bg-white/5 p-3 hover:bg-white/10"
           :title="String((song as any).reason || '')"
@@ -173,6 +180,28 @@ function openPlaylist(title: string): void {
           <div class="mt-0.5 truncate text-[12px] text-ncm-faint">{{ song.singer }}</div>
           <div v-if="(song as any).reason" class="mt-1 truncate text-[11px] text-ncm-accent/80">{{ (song as any).reason }}</div>
         </div>
+      </div>
+    </section>
+
+    <!-- ============ 排行榜：网易云官方榜入口（点开进发现页看完整曲目） ============ -->
+    <section class="mt-[43px]">
+      <div class="mb-[18px] flex items-center gap-2">
+        <h2 class="text-[24px] font-bold leading-8 text-ncm-fg">排行榜</h2>
+        <span class="text-[20px] leading-8 text-ncm-fainter">›</span>
+        <div class="flex-1" />
+        <button type="button" class="text-[15px] text-ncm-faint hover:text-ncm-accent" @click="openBoards()">全部榜单</button>
+      </div>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <button
+          v-for="b in WY_BOARDS.slice(0, 8)"
+          :key="b.id"
+          type="button"
+          class="rounded-xl border border-ncm-divider p-4 text-left transition-all hover:border-ncm-accent/60 hover:bg-ncm-accent/5"
+          @click="openBoards()"
+        >
+          <p class="text-[15px] font-medium text-ncm-fg">{{ b.name }}</p>
+          <p class="mt-1 text-[12px] leading-[17px] text-ncm-faint">{{ b.desc }}</p>
+        </button>
       </div>
     </section>
 

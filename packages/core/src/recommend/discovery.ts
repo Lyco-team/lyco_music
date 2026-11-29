@@ -24,6 +24,26 @@ export interface BoardSource {
 /** 榜单抓取适配器（调用方注入 fetchWyPlaylist） */
 export type BoardFetcher = (id: string) => Promise<{ name: string; tracks: MusicItem[] }>
 
+/**
+ * 探索内容池默认榜单：从网易云 18 个官方榜里挑 10 个曲风互补的，
+ * 让候选池既有「新歌」也有各流派「热歌」，避免推荐风格单一。
+ *
+ * id 与内核 WY_BOARDS 一致（单一事实来源，桌面/移动共用，不各写一份）。
+ * kind：new=新歌（冷启动加权）/ rising=飙升 / hot=热歌。
+ */
+export const DISCOVERY_BOARDS: readonly BoardSource[] = [
+  { id: '3779629', name: '新歌榜', kind: 'new' },
+  { id: '19723756', name: '飙升榜', kind: 'rising' },
+  { id: '3778678', name: '热歌榜', kind: 'hot' },
+  { id: '2884035', name: '原创榜', kind: 'new' },
+  { id: '991319590', name: '说唱榜', kind: 'hot' },
+  { id: '5059642708', name: '国风榜', kind: 'hot' },
+  { id: '1978921795', name: '电音榜', kind: 'hot' },
+  { id: '5059633707', name: '摇滚榜', kind: 'hot' },
+  { id: '5059661515', name: '民谣榜', kind: 'hot' },
+  { id: '6723173524', name: '网络热歌榜', kind: 'hot' },
+]
+
 export interface DiscoveryOptions {
   limit?: number
   /** 并发抓取超时保护（毫秒） */
@@ -35,12 +55,12 @@ export interface DiscoveryOptions {
  * 单个榜单失败降级（不吞错：其它榜单仍可用），全失败返回空。
  */
 export async function discoverTracks(
-  boards: BoardSource[],
+  boards: readonly BoardSource[],
   fetchBoard: BoardFetcher,
   library: MusicItem[],
   opts: DiscoveryOptions = {},
 ): Promise<DiscoveredTrack[]> {
-  const limit = opts.limit ?? 12
+  const limit = opts.limit ?? 24
   const settled = await Promise.allSettled(boards.map(async b => {
     const r = await fetchBoard(b.id)
     return { id: b.id, name: r.name || b.name, kind: b.kind,

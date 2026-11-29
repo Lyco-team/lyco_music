@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import {
   RecommendClient, recommendPlaylists, searchWyPlaylists,
-  discoverTracks, toDiscoveryItems, WY_BOARDS, fetchWyPlaylist,
+  discoverTracks, toDiscoveryItems, fetchWyPlaylist, DISCOVERY_BOARDS,
   getSource, hasSource, listSources,
   type RecommendResult, type RankedPlaylist, type MusicItem,
 } from '@lxmn/core'
@@ -13,13 +13,6 @@ import { library } from './sync'
 
 /** 探索内容池缓存（榜单曲目，跨 refresh 复用；client 每次新建，故缓存到模块级） */
 let contentPoolItems: MusicItem[] = []
-
-/** 探索用的官方榜（id 对应 WY_BOARDS） */
-const DISCOVERY_BOARDS = [
-  { id: '3779629', name: '新歌榜', kind: 'new' as const },
-  { id: '19723756', name: '飙升榜', kind: 'rising' as const },
-  { id: '3778678', name: '热歌榜', kind: 'hot' as const },
-]
 
 export function useRecommend() {
   const [items, setItems] = useState<MusicItem[]>([])
@@ -96,7 +89,7 @@ export function useRecommend() {
   }
 
   /** 全网探索：拉官方榜 → 按口味排序 → 注入内容池缓存 → 重拉每日推荐 */
-  async function refreshDiscovery(limit = 12): Promise<void> {
+  async function refreshDiscovery(limit = 24): Promise<void> {
     setDiscoveryLoading(true)
     try {
       await library.load()

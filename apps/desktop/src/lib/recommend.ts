@@ -11,7 +11,7 @@
 import { ref, watch } from 'vue'
 import {
   RecommendClient, recommendPlaylists, searchWyPlaylists,
-  discoverTracks, toDiscoveryItems, WY_BOARDS, fetchWyPlaylist,
+  discoverTracks, toDiscoveryItems, fetchWyPlaylist, DISCOVERY_BOARDS,
   type RecommendResult, type MusicItem, type RankedPlaylist, type DiscoveredTrack,
 } from '@lxmn/core'
 import { library, useSync } from './sync'
@@ -33,13 +33,6 @@ const playlistsLoading = ref(false)
 const discovery = ref<DiscoveredTrack[]>([])
 const discoveryItems = ref<MusicItem[]>([])
 const discoveryLoading = ref(false)
-
-/** 探索内容池用的官方榜（id 对应 WY_BOARDS） */
-const DISCOVERY_BOARDS = [
-  { id: '3779629', name: '新歌榜', kind: 'new' as const },
-  { id: '19723756', name: '飙升榜', kind: 'rising' as const },
-  { id: '3778678', name: '热歌榜', kind: 'hot' as const },
-]
 
 let client: RecommendClient | null = null
 let wired = false
@@ -135,7 +128,7 @@ async function refreshPlaylists(limit = 9): Promise<void> {
  * 全网探索：拉官方榜（新歌/飙升/热歌）→ 按口味排序 → 注入引擎内容池。
  * 失败降级：榜单全挂也只让探索区空，不影响每日推荐主流程。
  */
-async function refreshDiscovery(limit = 12): Promise<void> {
+async function refreshDiscovery(limit = 24): Promise<void> {
   discoveryLoading.value = true
   try {
     await library.load()
