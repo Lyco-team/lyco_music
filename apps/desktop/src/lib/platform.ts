@@ -49,6 +49,17 @@ function nativeBridge(): LxmnNative | undefined {
 function createDesktopHttp(): HttpAdapter {
   const bridge = nativeBridge()
   const fallback = createFetchHttp()
+  const EAPI_BATCH = 'http://interface.music.163.com/eapi/batch'
+
+  /**
+   * 浏览器预览没有原生桥，直连网易云会被 CORS 拦截。
+   * 开发模式下把 eapi 批量端点改走 Vite 同源代理（见 vite.config.ts 的 /wy-eapi）。
+   * 生产 Electron 有 bridge，根本不会走到这里。
+   */
+  const devRewrite = (url: string): string => {
+    const dev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+    return dev && url.startsWith(EAPI_BATCH) ? url.replace(EAPI_BATCH, '/wy-eapi') : url
+  }
 
   return {
     async request(o: HttpRequestOptions): Promise<HttpResponse> {
@@ -73,7 +84,7 @@ function createDesktopHttp(): HttpAdapter {
         const raw = new Uint8Array(0)
         return { statusCode: res.statusCode, headers: res.headers, body: res.body, raw }
       }
-      return fallback.request(o)
+      return fallback.request({ ...o, url: devRewrite(o.url) })
     },
   }
 }
