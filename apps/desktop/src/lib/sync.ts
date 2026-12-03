@@ -34,6 +34,31 @@ const error = ref('')
 const lastSyncedAt = ref(0)
 const lastMessage = ref('')
 
+/* ---------------- 自动同步 ---------------- */
+
+/**
+ * 自动同步的心跳。
+ *
+ * 以前只有用户点「立即同步」才会拉一次，于是手机上改完歌单，桌面上永远
+ * 是旧的 —— 用户会以为同步坏了。这里补上三件事：
+ *   1. 启动后自动开通（会员身份即同步身份），不用先去设置页点一下；
+ *   2. 定时拉取远端（30 秒），窗口重新获得焦点时立即拉一次；
+ *   3. 本地收藏/歌单改动后 1.2 秒内推一次，断网时静默失败，下次心跳重试。
+ */
+const AUTO_SYNC_INTERVAL = 30_000
+const AUTO_SYNC_DEBOUNCE = 1_200
+
+const autoEnabled = ref(false)
+const autoSyncing = ref(false)
+const autoError = ref('')
+const autoLastAt = ref(0)
+
+let autoStarted = false
+let autoTimer: ReturnType<typeof setInterval> | null = null
+let autoDebounce: ReturnType<typeof setTimeout> | null = null
+let autoInFlight: Promise<SyncOutcome | null> | null = null
+/** 同步自身触发的 emit 不该再排一次同步，否则会变成无限循环 */
+let suppressLocalWatch = false
 let wired = false
 
 function pull(): void {
@@ -45,31 +70,207 @@ function pull(): void {
   dislikes.value = [...s.dislikes]
 }
 
-export function useSync() {
-  if (!wired) {
-    wired = true
-    library.subscribe(pull)
-    // 首屏修复：main.ts 的顶层 library.load() 不触发 emit，subscribe 注册的
-    // pull 收不到「加载完成」通知 → favorites/history 等响应式快照会一直为空，
-    // 直到用户做一次写操作。主动 load（已 loaded 时直接返回快照）后 pull 一次，
-    // 保证回到首页就能看到基于本地曲库的真实推荐。
-    void library.load().then(pull)
+/** 掩码显示令牌，避免在界面上明文暴露订阅链接 */
+function mask(t: string): string {
+  if (!t) return ''
+  if (t.length <= 8) return t[0] + '****'
+  return t.slice(0, 4) + '****' + t.slice(-4)
+}
+
+function ensureWired(): void {
+  if (wired) return
+  wired = true
+  library.subscribe(() => {
+    pull()
+    scheduleAutoSync()
+  })
+}
+
+/**
+ * 本地曲库发生变化后延迟推一次。
+ *
+ * 1.2 秒的防抖是为了把「连续点收藏 / 拖动歌单顺序」合并成一次请求；
+ * 同步自身 replace 引起的 emit 由 suppressLocalWatch 挡掉。
+ */
+function scheduleAutoSync(delay = AUTO_SYNC_DEBOUNCE): void {
+  if (!autoStarted || suppressLocalWatch) return
+  if (autoDebounce) clearTimeout(autoDebounce)
+  autoDebounce = setTimeout(() => {
+    autoDebounce = null
+    void runAutoSync()
+  }, delay)
+}
+
+function absorbOutcome(r: SyncOutcome): void {
+  autoLastAt.value = Date.now()
+  if (r.state === 'ok') {
+    lastSyncedAt.value = autoLastAt.value
+    autoError.value = ''
+    autoEnabled.value = true
+  } else if (r.state === 'disabled') {
+    autoEnabled.value = false
+    configured.value = false
+  } else if (r.state === 'error') {
+    autoError.value = r.reason
   }
+}
+
+/**
+ * 自动同步一次（不显示手动同步的转圈）。
+ *
+ * 未配置时先看会员令牌：会员身份就是同步身份，登录/激活后无需再点开关。
+ * 网络错误只记录在 autoError，不打断播放，也不清本地数据。
+ */
+async function runAutoSync(force = false): Promise<SyncOutcome | null> {
+  if (!autoStarted) return null
+  if (autoInFlight) return autoInFlight
+  if (!force && typeof document !== 'undefined' && document.visibilityState === 'hidden') return null
+
+  autoInFlight = (async () => {
+    autoSyncing.value = true
+    suppressLocalWatch = true
+    try {
+      let ready = await library.syncConfigured()
+      if (!ready) {
+        const t = (await subscription.token().catch(() => '')).trim()
+        if (t) {
+          await library.configureSync(t)
+          ready = true
+          configured.value = true
+          tokenMask.value = mask(t)
+        }
+      }
+      if (!ready) {
+        autoEnabled.value = false
+        return null
+      }
+
+      autoEnabled.value = true
+      configured.value = true
+      if (!tokenMask.value) tokenMask.value = mask(await library.syncToken().catch(() => ''))
+
+      const r = await library.syncNow()
+      suppressLocalWatch = false
+      pull()
+      absorbOutcome(r)
+      // 失败原因记录在 autoError / 设置页，播放时不弹打扰性提示，下一轮心跳自动重试。
+      return r
+    } catch (e) {
+      autoError.value = e instanceof Error ? e.message : String(e)
+      return null
+    } finally {
+      suppressLocalWatch = false
+      autoSyncing.value = false
+    }
+  })()
+
+  try {
+    return await autoInFlight
+  } finally {
+    autoInFlight = null
+  }
+}
+
+function installAutoListeners(): void {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', () => { void runAutoSync(true) })
+    window.addEventListener('online', () => { void runAutoSync(true) })
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void runAutoSync(true)
+    })
+  }
+  if (!autoTimer) {
+    autoTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void runAutoSync()
+    }, AUTO_SYNC_INTERVAL)
+  }
+}
+
+/**
+ * 启动自动同步：恢复上次同步结果 → 立刻拉一次 → 起 30 秒心跳。
+ *
+ * 由 main.ts 在应用启动时调用；重复调用是安全的。
+ */
+export async function startAutoSync(): Promise<void> {
+  ensureWired()
+  await library.load()
+  pull()
+
+  try {
+    const r = await library.restoreSync()
+    configured.value = r.configured
+    autoEnabled.value = r.configured
+    if (r.syncedAt) lastSyncedAt.value = r.syncedAt
+    if (r.configured) tokenMask.value = mask(await library.syncToken())
+    pull()
+  } catch {
+    // 同步缓存坏了也不该拦住启动；下一轮心跳会重新建立。
+  }
+
+  if (!autoStarted) {
+    autoStarted = true
+    installAutoListeners()
+  }
+  await runAutoSync(true)
+}
+
+/**
+ * 会员 / 账号登录后自动开通同步。
+ *
+ * 账号联动的订阅已经写进 subscription 缓存，这里直接复用它；
+ * 不再要求用户去设置页点「用会员令牌开通」。
+ */
+export async function enableSyncForMembership(token?: string): Promise<boolean> {
+  const t = (token ?? (await subscription.token().catch(() => ''))).trim()
+  if (!t) return false
+
+  const current = await library.syncToken().catch(() => '')
+  if (current !== t) await library.configureSync(t)
+  configured.value = true
+  autoEnabled.value = true
+  tokenMask.value = mask(t)
+
+  if (!autoStarted) {
+    await startAutoSync()
+  } else {
+    await runAutoSync(true)
+  }
+  return true
+}
+
+/** 退出账号时，只有当前令牌确实属于该账号才关闭同步，避免误伤手动配置。 */
+export async function stopSyncIfToken(token: string): Promise<void> {
+  const t = token.trim()
+  if (!t) return
+  const current = await library.syncToken().catch(() => '')
+  if (current !== t) return
+  await library.disableSync()
+  configured.value = false
+  autoEnabled.value = false
+  tokenMask.value = ''
+  autoError.value = ''
+  lastMessage.value = '已退出账号，云同步已停止（本地收藏保留）'
+}
+
+export function useSync() {
+  ensureWired()
+  // 首屏修复：main.ts 的顶层 library.load() 不触发 emit，subscribe 注册的
+  // pull 收不到「加载完成」通知 → favorites/history 等响应式快照会一直为空，
+  // 直到用户做一次写操作。主动 load（已 loaded 时直接返回快照）后 pull 一次，
+  // 保证回到首页就能看到基于本地曲库的真实推荐。
+  void library.load().then(pull)
 
   const server = computed(() => library.syncServer)
-
-  /** 掩码显示令牌，避免在界面上明文暴露订阅链接 */
-  function mask(t: string): string {
-    if (!t) return ''
-    if (t.length <= 8) return t[0] + '****'
-    return t.slice(0, 4) + '****' + t.slice(-4)
-  }
 
   async function restore(): Promise<void> {
     await library.load()
     pull()
     const r = await library.restoreSync()
     configured.value = r.configured
+    autoEnabled.value = r.configured
     lastSyncedAt.value = r.syncedAt
     pull()
     const t = await library.syncToken()
@@ -119,6 +320,7 @@ export function useSync() {
   async function disconnect(): Promise<void> {
     await library.disableSync()
     configured.value = false
+    autoEnabled.value = false
     tokenMask.value = ''
     lastMessage.value = '已关闭云同步（本地收藏保留）'
   }
@@ -127,8 +329,10 @@ export function useSync() {
   async function syncNow(): Promise<SyncOutcome | null> {
     busy.value = true
     error.value = ''
+    suppressLocalWatch = true
     try {
       const r = await library.syncNow()
+      autoLastAt.value = Date.now()
       pull()
       switch (r.state) {
         case 'ok':
@@ -151,6 +355,7 @@ export function useSync() {
       error.value = e instanceof Error ? e.message : String(e)
       return null
     } finally {
+      suppressLocalWatch = false
       busy.value = false
     }
   }
@@ -201,7 +406,9 @@ export function useSync() {
   return {
     library, favorites, playlists, history, trial, dislikes,
     configured, tokenMask, baseUrl, busy, error, lastSyncedAt, lastMessage, server,
+    autoEnabled, autoSyncing, autoError, autoLastAt,
     restore, connect, connectWithMembership, disconnect, syncNow, pull,
+    startAutoSync, enableSyncForMembership, stopSyncIfToken,
     dislike, undislike,
     devices, devicesError, loadDevices, revokeDevice,
     isDisliked: (t: DislikeTarget | null | undefined): boolean => library.isDisliked(t),
