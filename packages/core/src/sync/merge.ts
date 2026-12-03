@@ -174,6 +174,48 @@ export function mergePayload(local: SyncPayload, remote: SyncPayload): SyncPaylo
 }
 
 /**
+ * 两份同步载荷在「业务意义上」是否相同。
+ *
+ * 不能直接 JSON.stringify 比较：服务端会省略空字段（空数组、0 时间戳、
+ * 空 settings），而 mergePayload 总是补齐全部字段。逐字比较就会永远不相等，
+ * 于是每次心跳都 POST 一次内容完全相同的文档 —— revision 无限增长，
+ * 同步日志里全是无意义的写入。这里按固定字段顺序、忽略空值后再比较。
+ */
+export function payloadEquals(a: SyncPayload, b: SyncPayload): boolean {
+  return payloadFingerprint(a) === payloadFingerprint(b)
+}
+
+function pruneEmpty(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(pruneEmpty)
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const next = pruneEmpty((value as Record<string, unknown>)[key])
+      if (next === undefined || next === null) continue
+      if (Array.isArray(next) && next.length === 0) continue
+      if (!Array.isArray(next) && typeof next === 'object' && Object.keys(next).length === 0) continue
+      out[key] = next
+    }
+    return out
+  }
+  return value
+}
+
+function payloadFingerprint(p: SyncPayload): string {
+  const out: Record<string, unknown> = {}
+  const settings = p.settings && Object.keys(p.settings).length ? pruneEmpty(p.settings) : undefined
+  if (settings) out.settings = settings
+  for (const key of ['favorites', 'playlists', 'history'] as const) {
+    const value = p[key]
+    if (Array.isArray(value) && value.length) out[key] = pruneEmpty(value)
+  }
+  // 试听列表、不喜欢规则、两个时间戳都是本机状态：官方同步服务端只回传
+  // settings / favorites / playlists / history，其余字段会被丢掉。把它们算进
+  // 比较就会永远「有差异」，每次心跳都 POST 一份内容相同的文档。
+  return JSON.stringify(out)
+}
+
+/**
  * 「不喜欢」规则合并：取并集，保留本地顺序。
  *
  * 两边各屏蔽了一些歌，合并后应该都保留 —— 与收藏同策略。

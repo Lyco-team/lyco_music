@@ -13,7 +13,7 @@
 import { getPlatform } from '../registry'
 import { parseLooseHttpUrl } from '../util/url'
 import { emptyPayload, type SyncClientOptions, type SyncDevice, type SyncDocument, type SyncOutcome, type SyncPayload } from './types'
-import { mergePayload, payloadSize } from './merge'
+import { mergePayload, payloadEquals, payloadSize } from './merge'
 
 /**
  * 服务端根地址。
@@ -114,6 +114,13 @@ export function parseSyncDocument(input: unknown): SyncDocument {
     favorites: Array.isArray(p.favorites) ? (p.favorites as SyncPayload['favorites']) : [],
     playlists: Array.isArray(p.playlists) ? (p.playlists as SyncPayload['playlists']) : [],
     history: Array.isArray(p.history) ? (p.history as SyncPayload['history']) : [],
+    // 这些字段同样属于同步内容。以前这里只收四个字段，导致本地有试听列表 /
+    // 不喜欢规则 / 设置时间戳时，合并结果永远比服务端多出字段 → 每次心跳都
+    // 判定「有差异」并 POST 一次，revision 无限增长。
+    ...(Array.isArray(p.dislikes) ? { dislikes: p.dislikes as SyncPayload['dislikes'] } : {}),
+    ...(Array.isArray(p.trial) ? { trial: p.trial as SyncPayload['trial'] } : {}),
+    ...(Number(p.settingsUpdatedAt) > 0 ? { settingsUpdatedAt: Number(p.settingsUpdatedAt) } : {}),
+    ...(Number(p.trialUpdatedAt) > 0 ? { trialUpdatedAt: Number(p.trialUpdatedAt) } : {}),
   }
   return {
     payload,
@@ -171,6 +178,10 @@ export class SyncClient {
           favorites: parsed.payload?.favorites ?? [],
           playlists: parsed.payload?.playlists ?? [],
           history: parsed.payload?.history ?? [],
+          dislikes: parsed.payload?.dislikes ?? [],
+          trial: parsed.payload?.trial ?? [],
+          settingsUpdatedAt: Number(parsed.payload?.settingsUpdatedAt) || 0,
+          trialUpdatedAt: Number(parsed.payload?.trialUpdatedAt) || 0,
         },
       }
       return {
@@ -356,7 +367,7 @@ export class SyncClient {
       let merged = mergePayload(local, remote.payload)
 
       // 合并结果与远端一致 → 没什么可推的，直接采用远端
-      if (JSON.stringify(merged) === JSON.stringify(remote.payload)) {
+      if (payloadEquals(merged, remote.payload)) {
         this.cache = { ...(this.cache as CachedState), revision: remote.revision, syncedAt: Date.now(), payload: merged }
         await this.persist()
         return { state: 'ok', document: { ...remote, payload: merged }, pushed: false }

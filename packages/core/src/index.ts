@@ -32,7 +32,7 @@ export * from './recommend/playlists'
 export * from './recommend/discovery'
 export type { RecommendResult, TrackMeta, RankedPlaylist, DiscoveredTrack, DiscoverySource } from '@lxmn/recommender'
 
-export const CORE_VERSION = '0.2.64'
+export const CORE_VERSION = '0.2.65'
 
 /**
  * 应用对外版本号。与根 package.json 同源 —— 发版时两处一起改，

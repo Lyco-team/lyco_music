@@ -15,11 +15,14 @@ import {
   mergeSettings,
   trackKey,
   isEmptyPayload,
+  payloadEquals,
+  parseSyncDocument,
   payloadSize,
   emptyPayload,
   type SyncFavorite,
   type SyncHistoryEntry,
   type SyncPlaylist,
+  type SyncPayload,
 } from '@lxmn/core'
 
 function fav(source: string, songmid: string, name: string, addedAt: number): SyncFavorite {
@@ -213,5 +216,61 @@ describe('emptyPayload / isEmptyPayload / payloadSize', () => {
   })
   it('payloadSize 返回 JSON 长度', () => {
     expect(payloadSize(emptyPayload())).toBeGreaterThan(0)
+  })
+})
+
+describe('payloadEquals', () => {
+  it('服务端省略空字段时仍视为同一份数据', () => {
+    const full = emptyPayload()
+    const sparse = { settings: {}, favorites: [], playlists: [], history: [] } as SyncPayload
+    expect(payloadEquals(full, sparse)).toBe(true)
+  })
+
+  it('字段书写顺序不同不影响比较', () => {
+    const a = { ...emptyPayload(), favorites: [fav('wy', '1', 'A', 1)] }
+    const b = {
+      settings: {},
+      history: [] as SyncPayload['history'],
+      favorites: [fav('wy', '1', 'A', 1)],
+      playlists: [] as SyncPayload['playlists'],
+    } as SyncPayload
+    expect(payloadEquals(a, b)).toBe(true)
+  })
+
+  it('收藏多一首就是不同', () => {
+    const a = emptyPayload()
+    const b = { ...emptyPayload(), favorites: [fav('wy', '1', 'A', 1)] }
+    expect(payloadEquals(a, b)).toBe(false)
+  })
+
+  it('空的 settings 与 0 时间戳不算差异，非空 settings 才算', () => {
+    expect(payloadEquals(emptyPayload(), { ...emptyPayload(), settingsUpdatedAt: 0 })).toBe(true)
+    expect(payloadEquals(emptyPayload(), { ...emptyPayload(), settings: { volume: 0.5 } })).toBe(false)
+  })
+
+  it('试听列表与不喜欢规则是本机状态，不参与比较（服务端不持久化）', () => {
+    expect(payloadEquals(emptyPayload(), { ...emptyPayload(), dislikes: ['晴天@周杰伦'] })).toBe(true)
+    expect(payloadEquals(emptyPayload(), { ...emptyPayload(), trial: [fav('wy', '1', 'A', 1)] })).toBe(true)
+  })
+
+  it('解析服务端文档时保留试听列表、不喜欢规则与时间戳', () => {
+    const doc = parseSyncDocument({
+      ok: true,
+      revision: 3,
+      payload: {
+        settings: { volume: 0.5 },
+        favorites: [fav('wy', '1', 'A', 1)],
+        playlists: [],
+        history: [],
+        dislikes: ['晴天@周杰伦'],
+        trial: [fav('wy', '2', 'B', 2)],
+        settingsUpdatedAt: 111,
+        trialUpdatedAt: 222,
+      },
+    })
+    expect(doc.payload.dislikes).toEqual(['晴天@周杰伦'])
+    expect(doc.payload.trial).toHaveLength(1)
+    expect(doc.payload.settingsUpdatedAt).toBe(111)
+    expect(doc.payload.trialUpdatedAt).toBe(222)
   })
 })
