@@ -13,6 +13,14 @@ import { syncMembershipFromAccount, unbindMembershipFromAccount } from './accoun
 
 const API = 'https://lain42.top/studio/api'
 const CLIENT_ID = 'lyco-music-desktop'
+/**
+ * 用户资料的本地缓存。
+ *
+ * 令牌已经由主进程用系统密钥库加密保存；这里再存一份不含令牌的公开资料，
+ * 目的是让应用启动那一刻就能显示「已登录 / 会员到期日」，而不是等
+ * /oauth/userinfo 的网络往返（离线或服务端慢时甚至永远转圈）。
+ */
+const PROFILE_CACHE_KEY = 'lxmn.account.profile.v1'
 
 export interface AccountEntitlement {
   product: string
@@ -56,12 +64,107 @@ function native(): NativeBridge | undefined {
   return (globalThis as unknown as { lxmnNative?: NativeBridge }).lxmnNative
 }
 
+function storage(): Storage | null {
+  try {
+    return typeof globalThis.localStorage === 'undefined' ? null : globalThis.localStorage
+  } catch {
+    return null
+  }
+}
+
+/** 只保留展示需要的字段，避免把服务端整包（可能很大）塞进 localStorage */
+function sanitizeProfile(input: unknown): AccountProfile | null {
+  if (!input || typeof input !== 'object') return null
+  const raw = input as Record<string, unknown>
+  const username = typeof raw.username === 'string' ? raw.username.trim() : ''
+  if (!username) return null
+  const entitlements = Array.isArray(raw.entitlements)
+    ? raw.entitlements
+        .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+        .slice(0, 50)
+        .map((item) => ({
+          product: typeof item.product === 'string' ? item.product : '',
+          status: typeof item.status === 'string' ? item.status : '',
+          expires_at: typeof item.expires_at === 'string' ? item.expires_at : null,
+          license_key: typeof item.license_key === 'string' ? item.license_key : undefined,
+          granted_at: typeof item.granted_at === 'string' ? item.granted_at : null,
+        }))
+        .filter((item) => item.product !== '')
+    : []
+  return {
+    username,
+    account_id: typeof raw.account_id === 'number' && Number.isFinite(raw.account_id) ? raw.account_id : 0,
+    founder: raw.founder === true,
+    avatar: typeof raw.avatar === 'string' ? raw.avatar : '',
+    entitlements,
+  }
+}
+
+function readCachedProfile(): AccountProfile | null {
+  try {
+    const text = storage()?.getItem(PROFILE_CACHE_KEY)
+    if (!text) return null
+    return sanitizeProfile(JSON.parse(text))
+  } catch {
+    return null
+  }
+}
+
+function writeCachedProfile(value: AccountProfile | null): void {
+  try {
+    if (!value) storage()?.removeItem(PROFILE_CACHE_KEY)
+    else storage()?.setItem(PROFILE_CACHE_KEY, JSON.stringify(value))
+  } catch {
+    // localStorage 满了或被禁用只影响「离线也能显示」，不影响登录本身。
+  }
+}
+
 let session: OAuthSession | null = null
 let initialized = false
 const profile = ref<AccountProfile | null>(null)
 const busy = ref(false)
 const error = ref('')
 const rememberOnDevice = ref(false)
+
+let restorePromise: Promise<void> | null = null
+let restoreTimer: ReturnType<typeof setTimeout> | null = null
+let restoreAttempts = 0
+let restoreHooksInstalled = false
+
+function cancelRestoreTimer(): void {
+  if (restoreTimer) {
+    clearTimeout(restoreTimer)
+    restoreTimer = null
+  }
+}
+
+/**
+ * 启动恢复失败（断网、密钥库刚解锁）时退避重试。
+ *
+ * 以前 restore() 一进来就把 initialized 置 true，一次失败就再也不试，
+ * 用户看到的是「明明登录过，重启却是未登录」—— 实际凭证还在磁盘上。
+ */
+function scheduleRestoreRetry(): void {
+  if (restoreTimer || restoreAttempts >= 4) return
+  const delays = [3_000, 8_000, 20_000, 60_000]
+  const delay = delays[Math.min(restoreAttempts, delays.length - 1)]
+  restoreAttempts++
+  restoreTimer = setTimeout(() => {
+    restoreTimer = null
+    void restore(true)
+  }, delay)
+}
+
+/** 网络恢复 / 窗口重新激活时，如果还没恢复成功就再试一次 */
+function installRestoreHooks(): void {
+  if (restoreHooksInstalled || typeof window === 'undefined') return
+  restoreHooksInstalled = true
+  const retry = (): void => {
+    if (!initialized) void restore(true)
+  }
+  window.addEventListener('online', retry)
+  window.addEventListener('focus', retry)
+}
 
 /** 表单编码的 POST —— OAuth 令牌端点的标准形态 */
 async function form<T>(path: string, data: Record<string, string>): Promise<T> {
@@ -186,6 +289,7 @@ async function loadProfile(): Promise<void> {
     avatar: absoluteUrl(me.picture),
     entitlements: me.entitlements ?? [],
   }
+  writeCachedProfile(profile.value)
 }
 
 /**
@@ -201,21 +305,52 @@ async function afterSignIn(): Promise<void> {
   } catch { /* 登录本身已经成功，会员接通失败留给下次启动重试 */ }
 }
 
-async function restore(): Promise<void> {
-  if (initialized) return
-  initialized = true
-  try {
-    const stored = await native()?.oauth?.load()
-    if (!stored?.accessToken) return
-    session = stored
-    rememberOnDevice.value = true
-    await loadProfile()
-    await afterSignIn()
-  } catch (e) {
-    // 网络故障不该删掉加密凭证；令牌失效只是表现为未登录，重新授权即可
-    error.value = e instanceof Error ? e.message : '无法连接账户服务器'
-    profile.value = null
-  }
+/**
+ * 从系统密钥库恢复登录态。
+ *
+ * 成功才算 initialized；失败保留 initialized=false，让退避重试 / 窗口聚焦
+ * 还有机会再试 —— 不能因为开机那一瞬间没网就把用户判成「未登录」。
+ * 同时先把上次缓存的公开资料挂上，界面不会白屏转圈。
+ */
+async function restore(force = false): Promise<void> {
+  if (restorePromise) return restorePromise
+  if (initialized && !force) return
+
+  installRestoreHooks()
+  restorePromise = (async () => {
+    error.value = ''
+    if (!profile.value) {
+      const cached = readCachedProfile()
+      if (cached) profile.value = cached
+    }
+    try {
+      const stored = await native()?.oauth?.load()
+      if (!stored?.accessToken) {
+        initialized = true
+        session = null
+        profile.value = null
+        rememberOnDevice.value = false
+        writeCachedProfile(null)
+        return
+      }
+      session = stored
+      rememberOnDevice.value = true
+      await loadProfile()
+      await afterSignIn()
+      initialized = true
+      restoreAttempts = 0
+      cancelRestoreTimer()
+    } catch (e) {
+      // 网络故障不该删掉加密凭证，也不该清掉缓存资料：
+      // 先让用户看到「已登录（离线）」，后台继续重试。
+      error.value = e instanceof Error ? e.message : '无法连接账户服务器'
+      initialized = false
+      scheduleRestoreRetry()
+    }
+  })().finally(() => {
+    restorePromise = null
+  })
+  return restorePromise
 }
 
 /** 打开系统浏览器完成授权，回来时主进程已经换好了令牌 */
@@ -239,23 +374,31 @@ async function signIn(): Promise<boolean> {
     await loadProfile()
     await persist()
     await afterSignIn()
+    initialized = true
+    restoreAttempts = 0
+    cancelRestoreTimer()
     return true
   } catch (e) {
     error.value = e instanceof Error ? e.message : '授权失败'
     session = null
     profile.value = null
+    writeCachedProfile(null)
     return false
   } finally { busy.value = false }
 }
 
 async function signOut(): Promise<void> {
-  // 先把账号自动接上的会员订阅撤掉，再清令牌 ——
-  // 否则订阅令牌会留在本地，账号退出后会员还在生效。
+  // 先把账号自动接上的会员订阅与同步撤掉，再清令牌 ——
+  // 否则订阅令牌/同步令牌会留在本地，账号退出后仍在同步。
   await unbindMembershipFromAccount()
   const current = session
   session = null
   profile.value = null
   rememberOnDevice.value = false
+  initialized = true
+  restoreAttempts = 0
+  cancelRestoreTimer()
+  writeCachedProfile(null)
   error.value = ''
   await native()?.oauth?.clear()
   // 尽力撤销：即使失败，本地也已经不再持有凭证
