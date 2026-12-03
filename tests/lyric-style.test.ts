@@ -44,10 +44,17 @@ describe('歌词样式归一化', () => {
     expect(s.unplayedColor).toBe('#ffec90')
   })
 
-  it('未知字体栈被拒绝（填错字体名的表现是「看起来没生效」）', () => {
+  it('字体栈只挡危险字符：本机字体可自定义，注入串被拒绝', () => {
     const kai = LYRIC_FONTS.find(f => f.id === 'kai')!
     expect(normalizeLyricStyle({ fontFamily: kai.stack }).fontFamily).toBe(kai.stack)
-    expect(normalizeLyricStyle({ fontFamily: 'Comic Sans' }).fontFamily).toBe('')
+    // 本机字体（fc-list 读出来的）不在预设白名单里，也必须能生效
+    const local = '"Noto Sans CJK SC", "Noto Sans SC", sans-serif'
+    expect(normalizeLyricStyle({ fontFamily: local }).fontFamily).toBe(local)
+    expect(normalizeLyricStyle({ fontFamily: 'HYZhongYuanB5, serif' }).fontFamily).toBe('HYZhongYuanB5, serif')
+    // 但仍然不能拼出 CSS 值以外的东西
+    expect(normalizeLyricStyle({ fontFamily: 'x; color:red' }).fontFamily).toBe('')
+    expect(normalizeLyricStyle({ fontFamily: 'x) url(evil)' }).fontFamily).toBe('')
+    expect(normalizeLyricStyle({ fontFamily: 'a'.repeat(241) }).fontFamily).toBe('')
   })
 
   it('描边 0~3，行数只能是 1 或 2', () => {

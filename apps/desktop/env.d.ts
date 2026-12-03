@@ -131,6 +131,8 @@ interface LxmnLyricApi {
   isLocked: () => Promise<boolean>
   setLock: (locked: boolean) => Promise<boolean>
   getStyle: () => Promise<LxmnLyricStyle & { locked: boolean }>
+  /** 本机已安装的中文字体族（可能为空） */
+  listFonts: () => Promise<string[]>
   setStyle: (patch: Partial<LxmnLyricStyle>) => Promise<LxmnLyricStyle>
   resetWindow: () => Promise<boolean>
   reserve: (extra: number) => Promise<boolean>
@@ -139,6 +141,9 @@ interface LxmnLyricApi {
   dragEnd: () => Promise<boolean>
   resizeStart: (edge: string) => Promise<{ x: number; y: number; width: number; height: number } | null>
   resizeEnd: () => Promise<boolean>
+  /** 精确读写窗口大小（透明窗口边角难瞄准，面板里另有 +/- 档位） */
+  getSize: () => Promise<{ x: number; y: number; width: number; height: number } | null>
+  setSize: (size: { width: number; height: number }) => Promise<{ x: number; y: number; width: number; height: number } | null>
   seek: (time: number) => Promise<boolean>
   onSeekRequest: (cb: (time: number) => void) => () => void
   /** 主窗口推送频谱数据（3.20） */

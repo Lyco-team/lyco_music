@@ -91,6 +91,8 @@ contextBridge.exposeInMainWorld('lxmnNative', {
     isLocked: () => ipcRenderer.invoke('lxmn:lyric:is-locked'),
     setLock: (locked) => ipcRenderer.invoke('lxmn:lyric:set-lock', locked),
     getStyle: () => ipcRenderer.invoke('lxmn:lyric:get-style'),
+    /** 本机已安装的中文字体族（Linux 走 fc-list，其他平台返回空） */
+    listFonts: () => ipcRenderer.invoke('lxmn:lyric:list-fonts'),
     setStyle: (patch) => ipcRenderer.invoke('lxmn:lyric:set-style', patch),
     /** 窗口被拖到屏幕外/换显示器后找不回来时的救援（PARITY 3.23） */
     resetWindow: () => ipcRenderer.invoke('lxmn:lyric:reset-window'),
@@ -101,6 +103,9 @@ contextBridge.exposeInMainWorld('lxmnNative', {
     dragStart: () => ipcRenderer.invoke('lxmn:lyric:drag-start'),
     resizeStart: (edge) => ipcRenderer.invoke('lxmn:lyric:resize-start', edge),
     resizeEnd: () => ipcRenderer.invoke('lxmn:lyric:resize-end'),
+    /** 精确读写窗口大小：透明窗口的边缘很难瞄准，面板里给 +/- 档位 */
+    getSize: () => ipcRenderer.invoke('lxmn:lyric:get-size'),
+    setSize: (size) => ipcRenderer.invoke('lxmn:lyric:set-size', size),
     dragEnd: () => ipcRenderer.invoke('lxmn:lyric:drag-end'),
     /** 歌词窗口点时间条/歌词行：请求主窗口跳转 */
     seek: (time) => ipcRenderer.invoke('lxmn:lyric:seek', time),

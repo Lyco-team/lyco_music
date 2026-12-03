@@ -40,8 +40,23 @@ const style = ref<LyricStyle>({ ...DEFAULT_LYRIC_STYLE })
 const locked = ref(false)
 const hovering = ref(false)
 const menuOpen = ref(false)
+/** 窗口基础尺寸（不含样式面板临时加高的部分） */
+const winSize = ref({ width: 900, height: 170 })
+/** 本机已装中文字体（主进程 fc-list 读的），空就是不支持/读不到 */
+const localFonts = ref<string[]>([])
+const showLocalFonts = ref(false)
 
 const api = typeof window !== 'undefined' ? window.lxmnNative?.lyric : undefined
+
+/** 单个字体名拼成 font stack：主字体在前，后面挂中文回退，缺字也不会变豆腐块 */
+function localFontStack(name: string): string {
+  return `"${name.replace(/["\\]/g, '')}", "Noto Sans CJK SC", "Noto Sans SC", sans-serif`
+}
+
+async function loadLocalFonts(): Promise<void> {
+  const list = await api?.listFonts?.().catch(() => [] as string[])
+  if (Array.isArray(list)) localFonts.value = list.slice(0, 120)
+}
 
 /** 单行 / 双行选项（模板里不能写 TS 断言，放这儿） */
 const LINE_OPTIONS = [1, 2] as const
@@ -266,10 +281,13 @@ onMounted(async () => {
     locked.value = Boolean(saved.locked)
     await api?.setClickThrough(locked.value)
   }
+  await syncWindowSize()
+  void loadLocalFonts()
   // 点空白处收面板。不能只依赖 Esc：窗口 focusable:false，键盘事件根本到不了
   document.addEventListener('mousedown', onDocDown)
   window.addEventListener('mousemove', onPressMove)
   window.addEventListener('mouseup', onPressUp)
+  window.addEventListener('resize', onWinResize)
 })
 
 onBeforeUnmount(() => {
@@ -279,6 +297,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDocDown)
   window.removeEventListener('mousemove', onPressMove)
   window.removeEventListener('mouseup', onPressUp)
+  window.removeEventListener('resize', onWinResize)
+  if (sizeSyncTimer) window.clearTimeout(sizeSyncTimer)
   delete document.documentElement.dataset.window
 })
 
@@ -389,14 +409,14 @@ function onPressUp(): void {
 type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 const RESIZE_EDGES: { edge: ResizeEdge; class: string; cursor: string }[] = [
-  { edge: 'n', class: 'inset-x-2 -top-0 h-[5px]', cursor: 'ns-resize' },
-  { edge: 's', class: 'inset-x-2 bottom-0 h-[5px]', cursor: 'ns-resize' },
-  { edge: 'w', class: 'inset-y-2 left-0 w-[5px]', cursor: 'ew-resize' },
-  { edge: 'e', class: 'inset-y-2 right-0 w-[5px]', cursor: 'ew-resize' },
-  { edge: 'nw', class: 'top-0 left-0 size-[10px]', cursor: 'nwse-resize' },
-  { edge: 'ne', class: 'top-0 right-0 size-[10px]', cursor: 'nesw-resize' },
-  { edge: 'sw', class: 'bottom-0 left-0 size-[10px]', cursor: 'nesw-resize' },
-  { edge: 'se', class: 'bottom-0 right-0 size-[10px]', cursor: 'nwse-resize' },
+  { edge: 'n', class: 'inset-x-2 -top-0 h-[8px]', cursor: 'ns-resize' },
+  { edge: 's', class: 'inset-x-2 bottom-0 h-[8px]', cursor: 'ns-resize' },
+  { edge: 'w', class: 'inset-y-2 left-0 w-[8px]', cursor: 'ew-resize' },
+  { edge: 'e', class: 'inset-y-2 right-0 w-[8px]', cursor: 'ew-resize' },
+  { edge: 'nw', class: 'top-0 left-0 size-[14px]', cursor: 'nwse-resize' },
+  { edge: 'ne', class: 'top-0 right-0 size-[14px]', cursor: 'nesw-resize' },
+  { edge: 'sw', class: 'bottom-0 left-0 size-[14px]', cursor: 'nesw-resize' },
+  { edge: 'se', class: 'bottom-0 right-0 size-[14px]', cursor: 'nwse-resize' },
 ]
 
 let resizing = false
@@ -420,7 +440,38 @@ async function close(): Promise<void> {
 /** 重置窗口位置（3.23）：换显示器后窗口落在不存在的坐标上时唯一的救援入口 */
 async function resetWindow(): Promise<void> {
   await api?.resetWindow().catch(() => false)
+  await syncWindowSize()
   closeMenu()
+}
+
+/** 从主进程读当前基础尺寸；拖动边缘后窗口会 resize，这里保持面板数字同步 */
+async function syncWindowSize(): Promise<void> {
+  const s = await api?.getSize?.().catch(() => null)
+  if (s && Number.isFinite(s.width) && Number.isFinite(s.height)) {
+    winSize.value = { width: Math.round(s.width), height: Math.round(s.height) }
+  }
+}
+
+let sizeSyncTimer = 0
+function onWinResize(): void {
+  if (sizeSyncTimer) window.clearTimeout(sizeSyncTimer)
+  sizeSyncTimer = window.setTimeout(() => { sizeSyncTimer = 0; void syncWindowSize() }, 120)
+}
+
+/** 宽度/高度按固定档位改，不依赖拖边缘（透明窗口的边缘只有 5px，很难点中） */
+async function applyWindowSize(width: number, height: number): Promise<void> {
+  const s = await api?.setSize?.({ width, height }).catch(() => null)
+  if (s && Number.isFinite(s.width) && Number.isFinite(s.height)) {
+    winSize.value = { width: Math.round(s.width), height: Math.round(s.height) }
+  }
+}
+
+function bumpWindow(dw: number, dh: number): void {
+  void applyWindowSize(winSize.value.width + dw, winSize.value.height + dh)
+}
+
+function resetWindowSize(): void {
+  void applyWindowSize(900, 170)
 }
 </script>
 
@@ -439,7 +490,7 @@ async function resetWindow(): Promise<void> {
       <div
         v-for="h in RESIZE_EDGES"
         :key="h.edge"
-        class="absolute z-30"
+        class="absolute z-30 rounded-sm bg-white/0 transition-colors hover:bg-white/25"
         :class="h.class"
         :style="{ cursor: h.cursor }"
         @mousedown.stop="onResizeDown($event, h.edge)"
@@ -508,11 +559,25 @@ async function resetWindow(): Promise<void> {
       aria-hidden="true"
     />
 
+    <!-- 右下角缩放手柄：5px 的边缘太难瞄准，给一个看得见的抓手 -->
+    <div
+      v-if="hovering && !locked && !menuOpen"
+      class="absolute bottom-0 right-0 z-40 flex size-5 cursor-nwse-resize items-end justify-end p-[2px]"
+      :title="tr('拖动调整窗口大小')"
+      @mousedown.stop="onResizeDown($event, 'se')"
+      @mouseup.stop="onResizeUp"
+      @dblclick.stop
+    >
+      <svg viewBox="0 0 10 10" class="size-3 text-white/60" aria-hidden="true">
+        <path d="M9 1 1 9M9 5 5 9" stroke="currentColor" stroke-width="1.2" fill="none" />
+      </svg>
+    </div>
+
     <!-- 时间条：悬停时出现，点一下/按住拖都能跳转（歌词窗口自己没有播放器，靠主窗口执行） -->
     <div
       v-if="hovering && !locked && !menuOpen"
       data-seekbar
-      class="absolute inset-x-0 bottom-0 flex h-[16px] cursor-pointer items-center gap-1.5 px-2"
+      class="absolute inset-x-0 bottom-0 flex h-[16px] cursor-pointer items-center gap-1.5 pl-2 pr-6"
       role="slider"
       :aria-valuenow="Math.round(progressPct)"
       aria-valuemin="0"
@@ -561,6 +626,7 @@ async function resetWindow(): Promise<void> {
         @click="patch({ playedColor: c })"
       />
       <span class="mx-0.5 h-3 w-px bg-white/25" aria-hidden="true" />
+      <button type="button" class="rounded px-1.5 text-[12px] text-white/85 hover:bg-white/15" :title="tr('调整窗口大小（宽/高）')" @click="showMenu">⤢</button>
       <button type="button" class="rounded px-1.5 text-[12px] text-white/85 hover:bg-white/15" :title="tr('右键打开更多样式')" @click="showMenu">⋯</button>
       <button type="button" class="rounded px-1.5 text-[12px] text-white/85 hover:bg-white/15" :title="tr('关闭桌面歌词')" @click="close">×</button>
     </div>
@@ -599,6 +665,21 @@ async function resetWindow(): Promise<void> {
             {{ n === 1 ? tr('单行') : tr('双行') }}
           </button>
         </span>
+      </div>
+
+      <!-- 窗口大小：拖动边缘/右下角也能改；这里给 +/- 档位，透明窗口边角太难瞄准 -->
+      <div class="mt-1 flex min-h-[26px] flex-wrap items-center gap-1.5">
+        <span class="w-9 shrink-0 text-[11px] text-white/45">{{ tr('窗口') }}</span>
+        <span class="text-[11px] text-white/40">{{ tr('宽') }}</span>
+        <button type="button" class="rounded bg-white/10 px-2 text-[12px] hover:bg-white/20" :title="tr('窄一点')" @click="bumpWindow(-60, 0)">−</button>
+        <span class="w-9 text-center text-[12px] tabular-nums text-white/80">{{ winSize.width }}</span>
+        <button type="button" class="rounded bg-white/10 px-2 text-[12px] hover:bg-white/20" :title="tr('宽一点')" @click="bumpWindow(60, 0)">+</button>
+        <span class="ml-1 text-[11px] text-white/40">{{ tr('高') }}</span>
+        <button type="button" class="rounded bg-white/10 px-2 text-[12px] hover:bg-white/20" :title="tr('矮一点')" @click="bumpWindow(0, -20)">−</button>
+        <span class="w-8 text-center text-[12px] tabular-nums text-white/80">{{ winSize.height }}</span>
+        <button type="button" class="rounded bg-white/10 px-2 text-[12px] hover:bg-white/20" :title="tr('高一点')" @click="bumpWindow(0, 20)">+</button>
+        <button type="button" class="ml-1 rounded px-2 text-[11px] text-white/55 hover:bg-white/15" :title="tr('恢复 900×170')" @click="resetWindowSize">{{ tr('重置') }}</button>
+        <span class="ml-auto text-[10px] text-white/30">{{ tr('也可拖窗口边缘') }}</span>
       </div>
 
       <!-- 显示层：原文 / 罗马音 / 翻译 各自独立开关 -->
@@ -659,6 +740,34 @@ async function resetWindow(): Promise<void> {
         >
           {{ tr(f.name) }}
         </button>
+        <button
+          type="button"
+          class="ml-auto shrink-0 rounded px-2 text-[11px]"
+          :class="showLocalFonts ? 'bg-white/90 text-black' : 'bg-white/10 text-white/70 hover:bg-white/20'"
+          :title="tr('选择本机已安装的中文字体')"
+          @click="showLocalFonts = !showLocalFonts"
+        > {{ tr('本机字体') }}<span v-if="localFonts.length" class="ml-1 text-[10px] opacity-60">{{ localFonts.length }}</span>
+        </button>
+      </div>
+
+      <!-- 本机字体：fc-list 读出来的字体族，点一下直接生效；名字太长会换行 -->
+      <div v-if="showLocalFonts" class="mt-1 flex items-start gap-1.5">
+        <span class="w-9 shrink-0 pt-1 text-[11px] text-white/45">{{ tr('本机') }}</span>
+        <div v-if="!localFonts.length" class="py-1 text-[11px] text-white/35">
+          {{ tr('没读到本机字体（非 Linux 或 fc-list 不可用）') }}
+        </div>
+        <div v-else class="flex max-h-[88px] min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto pr-1">
+          <button
+            v-for="name in localFonts"
+            :key="name"
+            type="button"
+            class="max-w-full truncate rounded px-2 py-0.5 text-[11px]"
+            :class="style.fontFamily === localFontStack(name) ? 'bg-white/90 text-black' : 'bg-white/10 text-white/70 hover:bg-white/20'"
+            :style="{ fontFamily: localFontStack(name) }"
+            :title="name"
+            @click="patch({ fontFamily: localFontStack(name) })"
+          >{{ name }}</button>
+        </div>
       </div>
 
       <!-- 排版：加粗 / 不换行 / 行距 / 竖排 / 停靠 -->

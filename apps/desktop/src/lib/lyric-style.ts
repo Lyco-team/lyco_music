@@ -18,14 +18,36 @@ export const LYRIC_STROKES = [
   { level: 3, name: '粗' },
 ] as const
 
-/** 字体预设。用 CSS font stack 而不是让用户填字体名：填错就是「没生效但没报错」 */
+/**
+ * 字体预设。用 CSS font stack 而不是让用户填字体名：填错就是「没生效但没报错」。
+ *
+ * 前几个是跨平台常见字体；后面几个补上 Linux 上实际会装到的中文字体
+ * （思源黑/宋、文泉驿、汉仪），这样默认的「雅黑/楷体/圆体」在本机
+ * 不再全部落到 sans-serif 上。字体栈里每一个都是回退，缺字体不会报错。
+ */
 export const LYRIC_FONTS = [
   { id: 'default', name: '默认', stack: '' },
   { id: 'yahei', name: '雅黑', stack: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
+  { id: 'source-han', name: '思源黑', stack: '"Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif' },
+  { id: 'wenquanyi', name: '文泉驿', stack: '"WenQuanYi Zen Hei", "WenQuanYi Micro Hei", "Noto Sans CJK SC", sans-serif' },
   { id: 'kai', name: '楷体', stack: 'KaiTi, "Kaiti SC", STKaiti, "Noto Serif SC", serif' },
-  { id: 'round', name: '圆体', stack: '"YouYuan", "Yuanti SC", "Microsoft YaHei", sans-serif' },
-  { id: 'mono', name: '等宽', stack: 'ui-monospace, Consolas, "Cascadia Mono", monospace' },
+  { id: 'source-serif', name: '思源宋', stack: '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", serif' },
+  { id: 'round', name: '圆体', stack: '"HYZhongYuanB5", "YouYuan", "Yuanti SC", "Microsoft YaHei", sans-serif' },
+  { id: 'xiangsi', name: '相思体', stack: '"HYYeYXSJ", KaiTi, "Kaiti SC", serif' },
+  { id: 'mono', name: '等宽', stack: '"Noto Sans Mono CJK SC", ui-monospace, Consolas, "Cascadia Mono", monospace' },
 ] as const
+
+/**
+ * 字体栈只允许「字体名 + 逗号 + 引号」这类安全字符。
+ * 桌面歌词支持从本机已安装字体里挑（见 listFonts），所以不能再拿预设白名单
+ * 去卡；但仍然要挡住分号/花括号/括号，避免拼出 url(...) 之类的东西。
+ */
+export function isSafeFontStack(v: unknown): v is string {
+  if (typeof v !== 'string') return false
+  const s = v.trim()
+  if (s.length > 240) return false
+  return /^[\p{L}\p{N}\s,.'"_-]*$/u.test(s)
+}
 
 /** 歌词配色。前 8 个是 lx-music 的默认盘，最后一个沿用本项目原来的绿色 */
 export const LYRIC_COLORS = [
@@ -121,8 +143,8 @@ function pickColor(v: unknown, fallback: string): string {
  */
 export function normalizeLyricStyle(raw: unknown, base: LyricStyle = DEFAULT_LYRIC_STYLE): LyricStyle {
   const src = (raw ?? {}) as Partial<Record<keyof LyricStyle | 'color', unknown>>
-  const stack = typeof src.fontFamily === 'string' ? src.fontFamily : ''
-  const knownFont = LYRIC_FONTS.some(f => f.stack === stack)
+  const stack = typeof src.fontFamily === 'string' ? src.fontFamily.trim() : ''
+  const knownFont = isSafeFontStack(stack)
   const bool = (v: unknown, fb: boolean): boolean => (typeof v === 'boolean' ? v : fb)
   const num = (v: unknown, fb: number, min: number, max: number): number => {
     const n = typeof v === 'number' ? v : Number(v)

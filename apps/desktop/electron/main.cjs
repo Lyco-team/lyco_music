@@ -12,6 +12,8 @@ const path = require('node:path')
 const fs = require('node:fs/promises')
 const fsSync = require('node:fs')
 const crypto = require('node:crypto')
+const { execFile } = require('node:child_process')
+const { promisify } = require('node:util')
 const syncServer = require('./sync-server.cjs')
 const { startLoginFlow } = require('./oauth.cjs')
 const download = require('./download.cjs')
@@ -20,6 +22,8 @@ const extras = require('./extras.cjs')
 
 /** 系统集成（代理 / Scheme URL / 开放 API）的句柄，whenReady 后才有 */
 let sys = null
+
+const execFileAsync = promisify(execFile)
 
 const isDev = !app.isPackaged
 /** 允许在开发时用环境变量指向 vite dev server */
@@ -638,19 +642,57 @@ const LYRIC_STYLE_KEYS = [
   // PARITY 3.20
   'showSpectrum',
 ]
-const LYRIC_FONT_STACKS = new Set([
-  '',
-  '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
-  'KaiTi, "Kaiti SC", STKaiti, "Noto Serif SC", serif',
-  '"YouYuan", "Yuanti SC", "Microsoft YaHei", sans-serif',
-  'ui-monospace, Consolas, "Cascadia Mono", monospace',
-])
+/** 与渲染层 isSafeFontStack 保持一致：字体栈只允许字体名/逗号/引号/空格 */
+const FONT_STACK_SAFE = /^[\p{L}\p{N}\s,.'"_-]*$/u
+function safeFontStack(v) {
+  if (typeof v !== 'string') return ''
+  const s = v.trim()
+  if (s.length > 240 || !FONT_STACK_SAFE.test(s)) return ''
+  return s
+}
 const HEX = /^#[0-9a-f]{6}$/i
 
 function clampInt(v, min, max, fallback) {
   const n = Number(v)
   if (!Number.isFinite(n)) return fallback
   return Math.min(max, Math.max(min, Math.round(n)))
+}
+
+const LYRIC_FONT_WEIGHT = /\s+(Black|Bold|DemiLight|ExtraBold|ExtraLight|Heavy|Light|Medium|Regular|SemiBold|Thin|Book|UltraLight)$/i
+let lyricFontCache = null
+
+/**
+ * 本机已安装的中文字体族。桌面歌词的「本机字体」用。
+ *
+ * 不走 renderer 的 queryLocalFonts（Electron file:// 下权限/安全上下文不可靠），
+ * 直接在 Linux 上调 fc-list；拿不到就返回空，界面自然退回预设，不影响歌词。
+ * 同一字体常见的 Black/Light 等字重会合并回字族名，否则列表会翻好几倍。
+ */
+async function listLyricFonts() {
+  if (lyricFontCache) return lyricFontCache
+  if (process.platform !== 'linux') { lyricFontCache = []; return lyricFontCache }
+  try {
+    const { stdout } = await execFileAsync('fc-list', [':lang=zh', 'family'], {
+      timeout: 4000,
+      maxBuffer: 4 * 1024 * 1024,
+    })
+    const seen = new Map()
+    for (const line of String(stdout).split(/\r?\n/)) {
+      for (const raw of line.split(',')) {
+        let name = raw.trim().replace(/\s+/g, ' ')
+        if (!name) continue
+        name = name.replace(LYRIC_FONT_WEIGHT, '').trim()
+        if (!name || name.length > 48) continue
+        if (!FONT_STACK_SAFE.test(name) || /["',]/.test(name)) continue
+        const key = name.toLowerCase()
+        if (!seen.has(key)) seen.set(key, name)
+      }
+    }
+    lyricFontCache = [...seen.values()].sort((a, b) => a.localeCompare(b, 'zh'))
+  } catch {
+    lyricFontCache = []
+  }
+  return lyricFontCache
 }
 
 function normalizeLyricStyle(raw) {
@@ -666,7 +708,7 @@ function normalizeLyricStyle(raw) {
     fontSize: clampInt(s.fontSize, 18, 72, 34),
     playedColor: color(s.playedColor ?? s.color, '#4ade80'),
     unplayedColor: color(s.unplayedColor ?? s.color, '#4ade80'),
-    fontFamily: LYRIC_FONT_STACKS.has(s.fontFamily) ? s.fontFamily : '',
+    fontFamily: safeFontStack(s.fontFamily),
     stroke: clampInt(s.stroke, 0, 3, 1),
     lines: Number(s.lines) === 1 ? 1 : 2,
     boldLines: bool(s.boldLines, true),
@@ -931,6 +973,42 @@ ipcMain.handle('lxmn:lyric:resize-end', async () => {
   return true
 })
 
+/**
+ * 精确设置歌词窗口大小。
+ *
+ * 透明无边框窗口的边缘只有几个像素，鼠标很难瞄准；样式面板里的
+ * 「宽/高 +/-」和「重置大小」走这里，不依赖拖动。
+ *
+ * 面板展开时窗口会比「用户要的高度」多 MENU_RESERVE，所以这里写盘的
+ * 始终是基础尺寸，实际 setBounds 时再把面板占的那截加回去。
+ */
+ipcMain.handle('lxmn:lyric:get-size', async () => {
+  if (!lyricWin || lyricWin.isDestroyed()) return null
+  const b = lyricWin.getBounds()
+  return { x: b.x, y: b.y, width: b.width, height: lyricBaseHeight || b.height }
+})
+
+ipcMain.handle('lxmn:lyric:set-size', async (_e, size) => {
+  if (!lyricWin || lyricWin.isDestroyed()) return null
+  const b = lyricWin.getBounds()
+  const area = screen.getDisplayMatching(b).workArea
+  const baseH = lyricBaseHeight || b.height
+  const extra = Math.max(0, b.height - baseH)
+  let width = Math.round(Number(size?.width))
+  let height = Math.round(Number(size?.height))
+  if (!Number.isFinite(width)) width = b.width
+  if (!Number.isFinite(height)) height = baseH
+  width = Math.min(area.width, Math.max(LYRIC_MIN_W, width))
+  height = Math.min(Math.max(LYRIC_MIN_H, area.height - extra), Math.max(LYRIC_MIN_H, height))
+  const totalH = height + extra
+  const x = Math.min(Math.max(b.x, area.x), area.x + area.width - width)
+  const y = Math.min(Math.max(b.y, area.y), area.y + area.height - totalH)
+  if (lyricBaseHeight) lyricBaseHeight = height
+  lyricWin.setBounds({ x, y, width, height: totalH })
+  await saveLyricState({ x, y, width, height })
+  return { x, y, width, height }
+})
+
 ipcMain.handle('lxmn:lyric:drag-start', async () => {
   if (!lyricWin || lyricWin.isDestroyed()) return null
   stopLyricDrag(false)
@@ -969,6 +1047,8 @@ ipcMain.handle('lxmn:lyric:drag-end', async () => {
   stopLyricDrag()
   return true
 })
+
+ipcMain.handle('lxmn:lyric:list-fonts', async () => listLyricFonts())
 
 ipcMain.handle('lxmn:lyric:get-style', async () => {
   const s = await readLyricState()
