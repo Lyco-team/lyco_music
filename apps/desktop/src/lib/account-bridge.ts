@@ -15,6 +15,7 @@
 import type { AccountEntitlement } from './auth'
 import { subscription as client } from './subscription'
 import { reloadMembershipStatus } from './membership'
+import { enableSyncForMembership, stopSyncIfToken } from './sync'
 
 /** 服务端订阅文档的固定前缀，与 app.py 的 MUSIC_SUB_BASE 保持一致 */
 const SUB_BASE = 'https://lain42.top/studio/api/music/sub/'
@@ -81,6 +82,8 @@ export async function syncMembershipFromAccount(
         await reloadMembershipStatus().catch(() => undefined)
       }
       writeAuto('')
+      // 权益消失 = 同步身份也失效；只关掉确实由该令牌开启的同步。
+      await stopSyncIfToken(auto).catch(() => undefined)
     }
     return { bound: false, licenseKey: '', product: '' }
   }
@@ -96,6 +99,9 @@ export async function syncMembershipFromAccount(
     writeAuto(key)
     // 令牌一致不代表界面知道 —— 会员页的 status 是另一个 ref，必须回写
     await reloadMembershipStatus().catch(() => undefined)
+    // 会员身份即同步身份：登录/启动恢复时自动开通并立刻拉一次，
+    // 不再要求用户先去「云同步」页手动点开关。
+    await enableSyncForMembership(key).catch(() => undefined)
     return { bound: true, licenseKey: key, product: ent.product }
   }
 
@@ -106,6 +112,7 @@ export async function syncMembershipFromAccount(
     // 关键一步：订阅已经接上了，把「已激活」同步到会员页 / 云同步页。
     // 少了这一步，顶栏显示 VIP 而会员页写着「尚未激活会员」。
     await reloadMembershipStatus().catch(() => undefined)
+    await enableSyncForMembership(key).catch(() => undefined)
     return { bound: true, licenseKey: key, product: ent.product }
   } catch {
     // 服务端暂时不可达：不阻断登录，下次启动会再试
@@ -123,6 +130,8 @@ export async function unbindMembershipFromAccount(): Promise<void> {
     await client.clear().catch(() => undefined)
     await reloadMembershipStatus().catch(() => undefined)
   }
+  // 账号退出后不再带着旧的同步令牌往云端写数据。
+  await stopSyncIfToken(auto).catch(() => undefined)
 }
 
 /** 订阅文档地址（给界面展示用） */

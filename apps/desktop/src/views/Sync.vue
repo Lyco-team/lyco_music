@@ -17,6 +17,7 @@ import { useMembership } from '../lib/membership'
 const {
   favorites, playlists, history,
   configured, tokenMask, baseUrl, busy, error, lastSyncedAt, lastMessage, server,
+  autoEnabled, autoSyncing, autoError, autoLastAt,
   restore, connect, connectWithMembership, disconnect, syncNow,
   devices, devicesError, loadDevices, revokeDevice,
 } = useSync()
@@ -156,6 +157,14 @@ onMounted(async () => {
 
       <p class="mt-4 text-[13px] text-ncm-fainter">
         默认使用官方服务器，无需配置。会员身份即同步身份 —— 激活会员后自动开通。
+      </p>
+      <p v-if="configured" class="mt-1.5 text-[13px] text-ncm-faint">
+        自动同步：
+        <span :class="autoEnabled ? 'text-[#2f7d47]' : 'text-ncm-fainter'">
+          {{ autoSyncing ? '正在同步…' : autoEnabled ? '已开启（每 30 秒 + 本地改动即时上传）' : '未开启' }}
+        </span>
+        <span v-if="autoLastAt"> · 最近 {{ fmtTime(autoLastAt) }}</span>
+        <span v-if="autoError" class="text-ncm-accent"> · {{ autoError }}</span>
       </p>
 
       <!-- 未开通：两种入口 -->

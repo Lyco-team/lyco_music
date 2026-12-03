@@ -3,7 +3,8 @@ import App from './App.vue'
 import router from './router'
 import { ensureDesktopPlatform } from './lib/platform'
 import { useMembership, startMembershipAutoRefresh } from './lib/membership'
-import { library } from './lib/sync'
+import { useAccount } from './lib/auth'
+import { library, startAutoSync } from './lib/sync'
 import { initTheme } from './lib/theme'
 import { initTexture } from './lib/texture'
 import { installHotkeys } from './lib/hotkeys'
@@ -28,6 +29,19 @@ ensureDesktopPlatform()
  */
 void useMembership().restore()
 startMembershipAutoRefresh()
+
+/**
+ * 账号与云同步也必须在启动时恢复。
+ *
+ * 以前 OAuth 凭证虽然加密存在系统密钥库里，但 restore() 只挂在顶栏 /
+ * 「我的账户」页的 onMounted 上：直接进首页时不会恢复，用户看到的就是
+ * 「登录没持久化」。同步同理 —— 只有手动点「立即同步」才拉一次。
+ *
+ * 顺序不强制串联：会员 restore 是本地缓存优先，账号 restore 要走网络；
+ * 两者各自完成后都会再把身份交给 sync（enableSyncForMembership）。
+ */
+void useAccount().restore()
+void startAutoSync()
 
 /**
  * 曲库也要在启动时载入。
