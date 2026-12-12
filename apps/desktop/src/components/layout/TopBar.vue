@@ -182,7 +182,7 @@ function onSearchKeydown(e: KeyboardEvent): void {
 
     <div class="min-w-0 flex-1" />
 
-    <button type="button" aria-label="我的账户" class="flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-left text-ncm-fg hover:bg-black/5 [app-region:no-drag]" @click="router.push('/account')">
+    <button type="button" :aria-label="t('nav.account')" class="flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-left text-ncm-fg hover:bg-black/5 [app-region:no-drag]" @click="router.push('/account')">
       <span class="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-ncm-divider text-ncm-muted">
         <img
           v-if="account.signedIn.value && account.profile.value?.avatar"
