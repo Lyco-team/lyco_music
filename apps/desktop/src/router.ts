@@ -1,3 +1,4 @@
+import { musicWeb } from './lib/web-account'
 import { createRouter, createWebHashHistory } from 'vue-router'
 
 const routes = [
@@ -5,7 +6,7 @@ const routes = [
   { path: '/search', name: 'search', component: () => import('./views/Search.vue') },
   { path: '/discover', name: 'discover', component: () => import('./views/Discover.vue') },
   { path: '/player', name: 'player', component: () => import('./views/Player.vue') },
-  { path: '/account', name: 'account', component: () => import('./views/Account.vue') },
+  { path: '/account', name: 'account', component: musicWeb ? () => import('./views/WebAccount.vue') : () => import('./views/Account.vue') },
   { path: '/membership', name: 'membership', component: () => import('./views/Membership.vue') },
   { path: '/sync', name: 'sync', component: () => import('./views/Sync.vue') },
   { path: '/my', name: 'my', component: () => import('./views/MyMusic.vue') },
