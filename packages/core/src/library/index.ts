@@ -191,6 +191,16 @@ export class Library {
   }
 
   /**
+   * 强制从本地存储重新载入曲库（账号退出/切换时用于切换到隔离后的曲库槽位）。
+   * 会清空内存缓存并重新读取 STORAGE 中的当前槽位。
+   */
+  async reload(): Promise<LibraryState> {
+    this.loaded = false
+    this.state = initialState()
+    return this.load()
+  }
+
+  /**
    * 写回本地存储。
    *
    * 必须先 load()：如果没读过就写，写下去的是一份空库，会把用户

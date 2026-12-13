@@ -69,7 +69,7 @@ let raf = 0
 let audioEl: HTMLAudioElement | null = null
 
 function tick(): void {
-  if (!audioEl) audioEl = document.querySelector('audio')
+  if (!audioEl || !audioEl.isConnected) audioEl = document.querySelector('audio')
   const t = audioEl?.currentTime
   // 只有「真的要做逐字」时才需要帧级时间：整行高亮由 currentLine 驱动，
   // 每帧写 nowTime 会把整个歌词列表每帧都重渲染一次（白白耗电）

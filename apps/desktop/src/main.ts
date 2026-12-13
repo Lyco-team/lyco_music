@@ -3,6 +3,7 @@ import App from './App.vue'
 import router from './router'
 import { ensureDesktopPlatform } from './lib/platform'
 import { useMembership, startMembershipAutoRefresh } from './lib/membership'
+import { musicWeb, webAccount } from './lib/web-account'
 import { library } from './lib/sync'
 import { initTheme } from './lib/theme'
 import { initTexture } from './lib/texture'
@@ -26,8 +27,15 @@ ensureDesktopPlatform()
  * 音源是播放的基础设施，不是设置项，所以放在这里无条件执行。
  * restore() 内部是静默的：命中缓存就立刻可用，没有就什么都不发生。
  */
-void useMembership().restore()
-startMembershipAutoRefresh()
+if (musicWeb) {
+  void webAccount.restore().finally(() => {
+    void useMembership().restore()
+    startMembershipAutoRefresh()
+  })
+} else {
+  void useMembership().restore()
+  startMembershipAutoRefresh()
+}
 
 /**
  * 曲库也要在启动时载入。

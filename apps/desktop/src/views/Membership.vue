@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { musicWeb } from '@/lib/web-account'
+import { musicWeb, webAccount } from '@/lib/web-account'
 import { useI18n } from '@/lib/i18n'
 
 const { t } = useI18n()
@@ -17,7 +17,7 @@ const { status, busy, error, applyResult, isActive, plan, sources, restore, acti
         SHOP_URL, ANNUAL_PRICE_CNY } = useMembership()
 
 const link = ref('')
-const account = useAccount()
+const account = musicWeb ? webAccount : useAccount()
 /**
  * 已登录且账号里有会员权益时，订阅是**自动接通**的（见 auth.ts 的 afterSignIn）。
  * 这时候还让用户「粘贴订阅链接」既多余又让人困惑 —— 他会以为没生效。
@@ -47,7 +47,10 @@ async function onActivate() {
   if (isActive.value) link.value = ''
 }
 
-onMounted(restore)
+onMounted(() => {
+  if (musicWeb) void webAccount.restore().finally(() => void restore())
+  else void restore()
+})
 </script>
 
 <template>
