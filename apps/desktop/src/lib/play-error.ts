@@ -43,9 +43,10 @@ export function describePlayError(e: unknown): string {
   }
   if (/AbortError/i.test(name + msg)) return '加载被中断，点一下播放按钮重试'
   if (/Network|Failed to fetch|timeout|ECONN|ENOTFOUND/i.test(msg)) return '网络异常，检查网络后重试'
+  if (/频控|频繁/.test(msg)) return '音源接口暂时触发频率限制，请稍后重试或切换其他音源'
   if (/VIP 专享|试听/.test(msg)) return TRIAL_EXHAUSTED_MESSAGE
-  if (/占位/.test(msg)) return '该音源没有这首歌的可播放版本，换个音源试试'
-  if (/版权|下架|暂无可播放|暂无/.test(msg)) return '各音源都没有这首歌的可播放版本，换首歌试试'
+  if (/占位/.test(msg)) return '该歌曲在当前音源受版权或会员限制（仅返回占位音频），其他可用音源也未找到正版可播流'
+  if (/版权|下架|暂无可播放|暂无|不可播放/.test(msg)) return '各可用音源均受版权或会员限制，暂无可播放版本'
   // 兜底：至少别把内部前缀暴露给用户
   return msg.replace(/^\[lxmn\/[a-z]+\]\s*/i, '') || '播放失败，请重试'
 }

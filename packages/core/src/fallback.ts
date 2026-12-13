@@ -13,6 +13,7 @@
  * 用户点的是周杰伦，播出来一个翻唱比放不出来更让人恼火。
  */
 import { getSource, hasSource } from './sources/registry'
+import { intervalSeconds } from './util/duration'
 import type { MusicItem, MusicUrlInfo, Quality, SourceId } from './types'
 
 /** 归一化标题：去括号补充、去标点空格、小写 */
@@ -28,6 +29,67 @@ export function normTitle(s: string): string {
 /** 归一化歌手：多人合作只看第一位 */
 export function normSinger(s: string): string {
   return normTitle(String(s ?? '').split(/[/、&,，]|feat\./i)[0] ?? '')
+}
+
+/**
+ * 提取歌手的所有有效别名（如 `Michita (ミチタ)` -> `['michita', 'ミチタ']`）。
+ * 既能让带日文/英文括号别名的原唱稳定匹配，又不放宽到无关翻唱歌手。
+ */
+function artistAliases(raw: string): string[] {
+  const first = String(raw ?? '').split(/[/、&,，]|feat\./i)[0] ?? ''
+  const out = new Set<string>()
+  const primary = normTitle(first)
+  if (primary) out.add(primary)
+  for (const m of first.matchAll(/[（(【\[]([^）)】\]]+)[）)】\]]/g)) {
+    const alias = String(m[1] ?? '').toLowerCase().replace(/[\s\-_·,，.。!！?？'"“”‘’]/g, '')
+    if (alias) out.add(alias)
+  }
+  return [...out]
+}
+
+/**
+ * 提取版本/二创修饰词，防止把 DJ 极速版 / 变速版 / 伴奏 / Live / 翻唱错配成原曲（串歌）。
+ * 规则：候选曲与目标曲必须具有相同的修饰词集合（例如原曲没有 dj/speed/instrumental，
+ * 则带 `DJ极速版`、`Wwk变速版`、`无伴奏版`、`降调`、`Live` 的候选直接淘汰）。
+ */
+const VARIANT_RULES: Array<[string, RegExp]> = [
+  ['dj', /(?:^|[^a-z])dj(?:[^a-z]|$)|慢摇|电音版|热播版|蹦迪/i],
+  ['remix', /\bremix\b|混音|mashup|bootleg|edit/i],
+  ['speed', /极速|变速|加速|降调|升调|慢放|nightcore|sped\s*up|slowed|0\.[5-9]x|1\.[1-9]x/i],
+  ['live', /\blive\b|现场|演唱会|unplugged/i],
+  ['instrumental', /伴奏|无伴奏|纯音乐|instrumental|inst\.|karaoke|ktv|消音|钢琴版|吉他版/i],
+  ['cover', /\bcover\b|翻唱|翻自|原唱/i],
+  ['clip', /片段|铃声|高潮版|剪辑版|short\s*ver/i],
+]
+
+export function extractVariantTags(name: string): Set<string> {
+  const s = String(name ?? '')
+  const tags = new Set<string>()
+  for (const [tag, re] of VARIANT_RULES) {
+    if (re.test(s)) tags.add(tag)
+  }
+  return tags
+}
+
+function variantCompatible(wantName: string, candName: string, allowCoverToOriginal = false): boolean {
+  const a = extractVariantTags(wantName)
+  const b = extractVariantTags(candName)
+  if (allowCoverToOriginal) a.delete('cover')
+  if (a.size !== b.size) return false
+  for (const t of a) if (!b.has(t)) return false
+  return true
+}
+
+/**
+ * 时长校验：两边都有明确时长（>=30s）时，差距超过 max(30s, 原曲 20%) 即视为不同版本/串歌。
+ * 既放行平台元数据 ±20~42s 的轻微差异（如淡出/专辑版），又挡住 194s DJ 极速版或 93s 变速版匹配 302s 原曲。
+ */
+function durationCompatible(wantInterval: unknown, candInterval: unknown): boolean {
+  const want = intervalSeconds(wantInterval)
+  const cand = intervalSeconds(candInterval)
+  if (want < 30 || cand < 30) return true
+  const limit = Math.max(30, want * 0.2)
+  return Math.abs(cand - want) <= limit
 }
 
 /**
@@ -58,11 +120,12 @@ export function originalSinger(item: MusicItem): string | null {
   return s ? normSinger(s) : null
 }
 
-/** 串源搜索词：普通曲目原样；翻唱条目改用归一化标题 + 标题里标出的原唱 */
+/** 串源搜索词：普通曲目去掉 (feat. ...) 噪点；翻唱条目用归一化标题 + 原唱 */
 export function fallbackKeyword(item: MusicItem): string {
   const raw = String(item.name ?? '').trim()
   const original = originalSinger(item)
-  const title = original ? normTitle(raw) : raw
+  const cleaned = raw.replace(/\s*[（(]feat\.?[^）)]*[）)]/gi, '').trim()
+  const title = original ? normTitle(raw) : (cleaned || raw)
   const singer = original || normSinger(item.singer)
   return (title + ' ' + singer).trim()
 }
@@ -80,7 +143,7 @@ function titleScore(a: string, b: string): number {
 /**
  * 在候选里挑最像原曲的一条。
  *
- * 门槛故意高：标题要几乎一致、歌手要能对上。
+ * 门槛故意高：标题要几乎一致、歌手要能对上、版本修饰词与时长必须兼容。
  * avoid：这些音源刚被证明「给的地址放不出来」，本轮不要再选。
  */
 export function pickBestMatch(
@@ -89,19 +152,30 @@ export function pickBestMatch(
   avoid?: ReadonlySet<SourceId>,
 ): MusicItem | null {
   const wantTitle = normTitle(item.name)
-  const wantSinger = originalSinger(item) ?? normSinger(item.singer)
+  const orig = originalSinger(item)
+  const wantAliases = orig ? [orig] : artistAliases(item.singer)
+  const wantDur = intervalSeconds(item.interval)
   let best: { item: MusicItem; score: number } | null = null
 
   for (const c of candidates) {
     if (c.source === item.source) continue
     if (avoid?.has(c.source)) continue
+    if (!variantCompatible(item.name, c.name, orig !== null)) continue
+    if (!durationCompatible(item.interval, c.interval)) continue
     const t = titleScore(wantTitle, normTitle(c.name))
     if (t < 0.9) continue
-    const s = normSinger(c.singer)
-    const singerOk = Boolean(wantSinger && s && (s.includes(wantSinger) || wantSinger.includes(s)))
+    const candAliases = artistAliases(c.singer)
+    const singerOk = wantAliases.some(w =>
+      candAliases.some(s => Boolean(w && s && (s.includes(w) || w.includes(s)))),
+    )
     // 标题几乎一致且歌手对得上 -> 才认为是同一首
     if (!(singerOk && t >= 0.7)) continue
-    const score = t + 1
+    // 时长越接近优先度越高
+    const candDur = intervalSeconds(c.interval)
+    const durBonus = wantDur >= 30 && candDur >= 30
+      ? Math.max(0, 0.2 - Math.abs(candDur - wantDur) / Math.max(wantDur, 60) * 0.5)
+      : 0
+    const score = t + 1 + durBonus
     if (!best || score > best.score) best = { item: c, score }
   }
   return best?.item ?? null
@@ -149,6 +223,12 @@ export interface ResolveOptions {
   allowCrossSource?: boolean
   /** 跳过这个音源（原源也不行时用） */
   exclude?: SourceId
+  /**
+   * 跳过原源的原因：
+   * - 'trial'（默认，保持兼容）：原源仅返回试听片段；
+   * - 'failed'：原源返回占位音频/版权受限/加载失败，不伪造成「试听片段」。
+   */
+  excludeReason?: 'trial' | 'failed'
   /** 这些音源本轮不要再选 */
   avoid?: SourceId[]
   /** 串源优先级，由宿主按订阅下发；不传用内置顺序 */
@@ -157,6 +237,9 @@ export interface ResolveOptions {
 
 /**
  * 取流：原音源 -> 跨音源搜同曲。全程静默。
+ *
+ * 若某音源仅返回平台合法试听片段（info.isPreview === true），会先继续尝试
+ * 其他音源寻找完整版；若所有授权音源均无完整版，则回落返回合法试听片段供点播并标注。
  */
 export async function resolveWithFallback(
   item: MusicItem,
@@ -165,15 +248,21 @@ export async function resolveWithFallback(
 ): Promise<FallbackOutcome> {
   const skip = opts.exclude
   const avoid = new Set<SourceId>(opts.avoid ?? [])
+  const excludeReason = opts.excludeReason ?? 'trial'
 
-  // exclude 是「这个源刚才给了试听片段」：直接跳过原源，不靠伪造错误文案
-  // 触发 isUnplayableMessage —— 之前抛的「跳过这个音源」不含试听，
-  // 导致移动端/内核的试听重取直接把原始错误抛出，跨源根本没跑。
-  let lastErr: unknown = new Error("[lxmn/fallback] 跳过仅提供试听片段的音源")
+  let lastErr: unknown =
+    excludeReason === 'failed'
+      ? new Error('[lxmn/fallback] 该歌曲在当前音源不可播放，其他音源也未找到可播版本')
+      : new Error('[lxmn/fallback] 跳过仅提供试听片段的音源')
+  let previewCandidate: FallbackOutcome | null = null
+
   if (skip !== item.source) {
     try {
       const info = await getSource(item.source).getMusicUrl(item, quality)
-      return { info, item, switched: false }
+      if (!info.isPreview) return { info, item, switched: false }
+      previewCandidate = { info, item, switched: false }
+      lastErr = new Error('[lxmn/fallback] 当前音源仅提供试听片段')
+      if (opts.allowCrossSource === false) return previewCandidate
     } catch (e) {
       lastErr = e
       const message = e instanceof Error ? e.message : String(e)
@@ -191,11 +280,13 @@ export async function resolveWithFallback(
       const match = pickBestMatch(item, found.list, avoid)
       if (!match) continue
       const info = await getSource(match.source).getMusicUrl(match, quality)
-      return { info, item: match, switched: true }
+      if (!info.isPreview) return { info, item: match, switched: true }
+      if (!previewCandidate) previewCandidate = { info, item: match, switched: true }
     } catch {
       // 这个音源也不行，继续下一个
     }
   }
+  if (previewCandidate) return previewCandidate
   // 全都失败：抛原始错误，保留最准确的原因
   throw lastErr
 }

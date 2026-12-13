@@ -25,8 +25,9 @@ export function setMusicUrlProvider(provider: MusicUrlProvider | null): void {
 
 const WY_SONG_URL = '/api/song/enhance/player/url/v1'
 
-/** 搜索单曲。上游 musicSearch.js 现用此路径（老的 /api/cloudsearch/pc 也仍可用）。 */
+/** 搜索单曲。主路径为 /api/search/song/list/page，在代理出口返回 code:400 时回退 /api/cloudsearch/pc。 */
 const WY_SEARCH_URL = '/api/search/song/list/page'
+const WY_CLOUD_SEARCH_URL = '/api/cloudsearch/pc'
 
 /**
  * 内核的 Quality 是**跨音源统一**的命名（128k/320k/flac/...），
@@ -63,6 +64,11 @@ function sizeFormate(bytes?: number): string | null {
 }
 
 /** eapi 返回的曲目可播性信息（字段名来自真实响应） */
+interface WyFreeTrialInfo {
+  start?: number
+  end?: number
+}
+
 interface WyUrlItem {
   url?: string | null
   type?: string
@@ -70,7 +76,8 @@ interface WyUrlItem {
   br?: number
   fee?: number
   level?: string
-  freeTrialInfo?: unknown
+  time?: number
+  freeTrialInfo?: WyFreeTrialInfo | null
   freeTrialPrivilege?: { resConsumable?: boolean; userConsumable?: boolean }
 }
 
@@ -105,6 +112,7 @@ function fallbackChain(quality: Quality): Quality[] {
  */
 const defaultGetMusicUrl: MusicUrlProvider = async (songInfo, quality) => {
   let last: { fee?: number; trial: boolean } | null = null
+  let previewMatch: MusicUrlInfo | null = null
 
   for (const q of fallbackChain(quality)) {
     const { statusCode, body } = await eapiRequest(WY_SONG_URL, {
@@ -118,10 +126,30 @@ const defaultGetMusicUrl: MusicUrlProvider = async (songInfo, quality) => {
     const parsed = JSON.parse(body) as { code?: number; data?: WyUrlItem[] }
     const item = parsed.data?.[0]
     if (item?.url) {
-      return { url: item.url, quality: q, type: item.type ?? '', size: item.size }
+      const trial = item.freeTrialInfo
+      const isTrial = Boolean(trial && typeof trial === 'object')
+      if (!isTrial) {
+        return { url: item.url, quality: q, type: item.type ?? '', size: item.size }
+      }
+      if (!previewMatch) {
+        const start = Number(trial?.start ?? 0)
+        const end = Number(trial?.end ?? 0)
+        const previewDuration = end > start ? Math.round(end - start) : item.time ? Math.round(item.time / 1000) : undefined
+        previewMatch = {
+          url: item.url,
+          quality: q,
+          type: item.type ?? '',
+          size: item.size,
+          isPreview: true,
+          previewDuration,
+          previewReason: '网易云仅提供试听片段，完整版需对应平台会员或授权',
+        }
+      }
     }
     last = { fee: item?.fee, trial: Boolean(item?.freeTrialInfo) }
   }
+
+  if (previewMatch) return previewMatch
 
   // 注意措辞：这里的「账号」指**网易云音乐账号**，不是 Lyco 的登录账号。
   // 之前写成「当前未登录账号无法播放」，用户明明已经登录了 Lyco，
@@ -145,18 +173,13 @@ const defaultGetMusicUrl: MusicUrlProvider = async (songInfo, quality) => {
  * 注意上游的 types 是**降序**（hires/flac/320k/128k），这里保持同一顺序，
  * 因为 pickBestQuality 是按 qualityOrder 从高到低找的。
  */
-function handleSearchItem(raw: unknown): MusicItem | null {
-  const root = raw as { baseInfo?: { simpleSongData?: Record<string, unknown> } }
-  const song = root?.baseInfo?.simpleSongData
-  if (!song) return null
-
+function mapWySongObject(song: Record<string, unknown> | undefined): MusicItem | null {
+  if (!song || !song.id) return null
   const privilege = (song.privilege ?? {}) as { maxbr?: number; maxBrLevel?: string }
   const al = (song.al ?? {}) as { id?: number; name?: string; picUrl?: string }
   const ar = (song.ar ?? []) as unknown[]
   const qualitys: Partial<Record<Quality, unknown>> = {}
 
-  // 上游是 switch 且**故意不写 break**（fall-through），效果是低音质也被填上。
-  // 这里等价地按 maxbr 逐档填充，可读性更好且不依赖 fall-through 的隐式行为。
   const maxbr = privilege.maxbr ?? 0
   if (privilege.maxBrLevel === 'hires') {
     qualitys.flac24bit = { size: sizeFormate((song.hr as { size?: number } | undefined)?.size) }
@@ -185,6 +208,16 @@ function handleSearchItem(raw: unknown): MusicItem | null {
   }
 }
 
+function handleSearchItem(raw: unknown): MusicItem | null {
+  const root = raw as { baseInfo?: { simpleSongData?: Record<string, unknown> } }
+  return mapWySongObject(root?.baseInfo?.simpleSongData)
+}
+
+function handleCloudSearchItem(raw: unknown): MusicItem | null {
+  if (!raw || typeof raw !== 'object') return null
+  return mapWySongObject(raw as Record<string, unknown>)
+}
+
 export const wySource: MusicSource = {
   id: 'wy',
   name: '网易云音乐',
@@ -201,29 +234,75 @@ export const wySource: MusicSource = {
    * 交给调用方（返回明确错误而不是静默重试），避免网络差时请求放大。
    */
   async musicSearch(keyword: string, page: number, limit: number): Promise<SearchResult> {
-    const { statusCode, body } = await eapiRequest(WY_SEARCH_URL, {
-      keyword,
-      needCorrect: '1',
-      channel: 'typing',
-      offset: limit * (page - 1),
-      scene: 'normal',
+    const offset = limit * (page - 1)
+    let primaryErr: Error | null = null
+    try {
+      const { statusCode, body } = await eapiRequest(WY_SEARCH_URL, {
+        keyword,
+        needCorrect: '1',
+        channel: 'typing',
+        offset,
+        scene: 'normal',
+        total: page === 1,
+        limit,
+      })
+      if (statusCode === 200) {
+        const parsed = JSON.parse(body) as {
+          code?: number
+          data?: { resources?: unknown[]; totalCount?: number }
+        }
+        if (parsed.code === 200) {
+          const list: MusicItem[] = []
+          for (const raw of parsed.data?.resources ?? []) {
+            const item = handleSearchItem(raw)
+            if (item) list.push(item)
+          }
+          if (list.length > 0) {
+            const total = parsed.data?.totalCount ?? list.length
+            return {
+              list,
+              total,
+              limit,
+              page,
+              source: 'wy',
+              allPage: limit > 0 ? Math.ceil(total / limit) : 1,
+            }
+          }
+        } else {
+          primaryErr = new Error(`[lxmn/wy] search code ${parsed.code}`)
+        }
+      } else {
+        primaryErr = new Error(`[lxmn/wy] search HTTP ${statusCode}`)
+      }
+    } catch (e) {
+      primaryErr = e instanceof Error ? e : new Error(String(e))
+    }
+
+    // 兜底：/api/search/song/list/page 在海外/边缘代理出口常返回 code:400，
+    // 回退到 /api/cloudsearch/pc（同样走 eapi，完整返回 ar/al/dt/privilege）。
+    const fallback = await eapiRequest(WY_CLOUD_SEARCH_URL, {
+      s: keyword,
+      type: 1,
+      offset,
       total: page === 1,
       limit,
     })
-    if (statusCode !== 200) throw new Error(`[lxmn/wy] search HTTP ${statusCode}`)
-
-    const parsed = JSON.parse(body) as {
-      code?: number
-      data?: { resources?: unknown[]; totalCount?: number }
+    if (fallback.statusCode !== 200) {
+      throw primaryErr ?? new Error(`[lxmn/wy] search HTTP ${fallback.statusCode}`)
     }
-    if (parsed.code !== 200) throw new Error(`[lxmn/wy] search code ${parsed.code}`)
-
+    const parsed = JSON.parse(fallback.body) as {
+      code?: number
+      result?: { songs?: unknown[]; songCount?: number }
+    }
+    if (parsed.code !== 200) {
+      throw primaryErr ?? new Error(`[lxmn/wy] search code ${parsed.code}`)
+    }
     const list: MusicItem[] = []
-    for (const raw of parsed.data?.resources ?? []) {
-      const item = handleSearchItem(raw)
+    for (const raw of parsed.result?.songs ?? []) {
+      const item = handleCloudSearchItem(raw)
       if (item) list.push(item)
     }
-    const total = parsed.data?.totalCount ?? list.length
+    const total = parsed.result?.songCount ?? list.length
     return {
       list,
       total,
@@ -348,7 +427,7 @@ export function installWySource(): void {
   setSupportQuality('wy', ['master', 'atmos', 'hires', 'flac24bit', 'flac', '320k', '128k'])
 }
 
-export { WY_SONG_URL, WY_SEARCH_URL, WY_LEVEL, defaultGetMusicUrl, handleSearchItem, fallbackChain }
+export { WY_SONG_URL, WY_SEARCH_URL, WY_CLOUD_SEARCH_URL, WY_LEVEL, defaultGetMusicUrl, handleSearchItem, handleCloudSearchItem, fallbackChain }
 export { eapi, linuxapi, weapi, eapiDecrypt, WY_CONSTANTS } from './crypto'
 export { eapiRequest, EAPI_BATCH_URL, EAPI_UA } from './utils'
 export {

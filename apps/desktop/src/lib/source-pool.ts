@@ -8,7 +8,7 @@
  * 静默：用户不该看到「音源已更新」的提示，他只需要下次点播放时还能出声。
  */
 
-import { sourcePool, type PoolEntry } from '@lxmn/core'
+import { getPlatform, sourcePool, type PoolEntry } from '@lxmn/core'
 import { subscription } from './subscription'
 import { userSourceEntries } from './user-sources'
 
@@ -52,9 +52,16 @@ async function writeCache(data: Record<string, CachedScript>): Promise<void> {
  */
 async function fetchScript(url: string, sha256?: string): Promise<string | null> {
   try {
-    const res = await fetch(url, { cache: 'no-cache' })
-    if (!res.ok) return null
-    const code = await res.text()
+    let code = ''
+    try {
+      const res = await getPlatform().http.request({ url, method: 'GET', timeout: 15000 })
+      if (res.statusCode !== 200) return null
+      code = res.body
+    } catch {
+      const res = await fetch(url, { cache: 'no-cache' })
+      if (!res.ok) return null
+      code = await res.text()
+    }
     if (code.length < 200 || code.length > 2_000_000) return null
 
     if (sha256) {

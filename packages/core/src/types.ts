@@ -61,6 +61,12 @@ export interface MusicUrlInfo {
   type?: string
   size?: number
   urls?: string[]
+  /** 合法试听片段标记（例如平台官方提供的 30s 试听直链），可点播并需明确标注 */
+  isPreview?: boolean
+  /** 试听时长（秒，已知时回填） */
+  previewDuration?: number
+  /** 试听说明（可选） */
+  previewReason?: string
 }
 
 export interface PicInfo {

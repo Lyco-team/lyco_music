@@ -29,6 +29,16 @@ import { useEqualizer } from '@/lib/equalizer'
 import { useSoundEffect } from '@/lib/sound-effect'
 import { useSync } from '@/lib/sync'
 import { useI18n } from '@/lib/i18n'
+import { musicWeb, webAccount } from '@/lib/web-account'
+import {
+  createCommentClientId,
+  deleteSiteComment,
+  fetchSiteComments,
+  mergeUniqueSiteComments,
+  postSiteComment,
+  siteCommentKey,
+  type SiteCommentItem,
+} from '@/lib/site-comments'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { usePlayer } from '@/lib/player'
 import WindowControls from '@/components/layout/WindowControls.vue'
@@ -614,9 +624,133 @@ async function loadComments(reset = false): Promise<void> {
   }
 }
 
+/** 评论频道：站内评论（跨设备同步） / 网易云评论 */
+const commentChannel = ref<'site' | 'wy'>(musicWeb ? 'site' : 'wy')
+const siteTrackKey = computed(() => siteCommentKey(current.value))
+const siteComments = ref<SiteCommentItem[]>([])
+const siteCommentTotal = ref(0)
+const siteCommentLatestId = ref(0)
+const siteCommentLoading = ref(false)
+const siteCommentError = ref('')
+const siteDraft = ref('')
+const siteSubmitting = ref(false)
+let siteDraftClientId = createCommentClientId()
+let siteSyncTimer: ReturnType<typeof setInterval> | null = null
+
+async function loadSiteComments(opts: { incremental?: boolean } = {}): Promise<void> {
+  const key = siteTrackKey.value
+  if (!key) {
+    siteComments.value = []
+    siteCommentTotal.value = 0
+    siteCommentLatestId.value = 0
+    siteCommentError.value = ''
+    return
+  }
+  if (siteCommentLoading.value) return
+  siteCommentLoading.value = true
+  siteCommentError.value = ''
+  try {
+    const after = opts.incremental ? siteCommentLatestId.value : 0
+    const res = await fetchSiteComments(key, { after })
+    if (siteTrackKey.value !== key) return
+    siteComments.value = after > 0
+      ? mergeUniqueSiteComments(siteComments.value, res.list)
+      : mergeUniqueSiteComments([], res.list)
+    siteCommentTotal.value = res.total
+    siteCommentLatestId.value = Math.max(siteCommentLatestId.value, res.latestId)
+  } catch (e) {
+    if (siteTrackKey.value !== key) return
+    siteCommentError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    siteCommentLoading.value = false
+  }
+}
+
+async function submitSiteComment(): Promise<void> {
+  const item = current.value
+  const text = siteDraft.value.trim()
+  if (!item || !text || siteSubmitting.value) return
+  siteSubmitting.value = true
+  siteCommentError.value = ''
+  try {
+    const res = await postSiteComment({ item, body: text, clientId: siteDraftClientId })
+    if (!res.ok) {
+      siteCommentError.value = res.error
+      if (res.needLogin) toast('请先登录 Lyco 账号后再发表评论')
+      return
+    }
+    siteComments.value = mergeUniqueSiteComments(siteComments.value, [res.comment])
+    if (!res.deduplicated) siteCommentTotal.value += 1
+    siteCommentLatestId.value = Math.max(siteCommentLatestId.value, res.comment.id)
+    siteDraft.value = ''
+    // 确认写入成功后再轮换幂等键；若失败则保留同一 client_id 以便重试自动去重
+    siteDraftClientId = createCommentClientId()
+    toast(res.deduplicated ? '已同步（避免重复发送）' : '评论已发布并同步')
+  } finally {
+    siteSubmitting.value = false
+  }
+}
+
+async function removeSiteComment(id: number): Promise<void> {
+  const key = siteTrackKey.value
+  if (!key) return
+  const res = await deleteSiteComment(key, id)
+  if (!res.ok) {
+    toast(res.error || '删除失败')
+    return
+  }
+  siteComments.value = siteComments.value.filter(c => c.id !== id)
+  siteCommentTotal.value = Math.max(0, siteCommentTotal.value - 1)
+  toast('评论已删除')
+}
+
+function goWebAccount(): void {
+  void router.push('/account')
+}
+
+function stopSiteSyncTimer(): void {
+  if (siteSyncTimer) {
+    clearInterval(siteSyncTimer)
+    siteSyncTimer = null
+  }
+}
+
+function handleCommentVisibility(): void {
+  if (document.visibilityState === 'visible' && activeTab.value === 'comment' && commentChannel.value === 'site') {
+    void loadSiteComments({ incremental: true })
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleCommentVisibility)
+})
+
+onBeforeUnmount(() => {
+  stopSiteSyncTimer()
+  document.removeEventListener('visibilitychange', handleCommentVisibility)
+})
+
+watch(
+  [siteTrackKey, activeTab, commentChannel],
+  async ([key, tab, ch]) => {
+    stopSiteSyncTimer()
+    if (tab !== 'comment' || ch !== 'site') return
+    siteDraftClientId = createCommentClientId()
+    siteComments.value = []
+    siteCommentTotal.value = 0
+    siteCommentLatestId.value = 0
+    if (!key) return
+    await loadSiteComments()
+    siteSyncTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') void loadSiteComments({ incremental: true })
+    }, 15000)
+  },
+  { immediate: true },
+)
+
 /** 切歌或切到评论页签时按需加载（不要在歌词页也去请求评论） */
-watch([() => (current.value ? current.value.source + '-' + String(current.value.songmid) : ''), activeTab], async ([, tab]) => {
-  if (tab !== 'comment') return
+watch([() => (current.value ? current.value.source + '-' + String(current.value.songmid) : ''), activeTab, commentChannel], async ([, tab, ch]) => {
+  if (tab !== 'comment' || ch !== 'wy') return
   await resolveCommentTarget()
   await loadComments(true)
 }, { immediate: true })
@@ -628,9 +762,11 @@ function fmtLikes(n: number): string {
 
 function fmtCommentTime(t: number): string {
   if (!t) return ''
-  const d = new Date(t)
+  // 站内评论使用秒级 Unix 时间戳，网易云使用毫秒级
+  const ms = t < 1e12 ? t * 1000 : t
+  const d = new Date(ms)
   const p = (x: number) => String(x).padStart(2, '0')
-  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
 }
 
 /* ---------------- 收藏（爱心） ---------------- */
@@ -1068,11 +1204,17 @@ function playFromQueue(i: number): void {
 
       <!-- ============ 右侧信息 + 歌词区 (x=1005 起) ============ -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col pt-[25px]">
-        <!-- 歌名行：34~36px，后跟音源 / 音质小标签 -->
+        <!-- 歌名行：34~36px，后跟音源 / 音质 / 试听小标签 -->
         <div class="flex items-center gap-2">
           <h1 class="truncate text-[35px] leading-[44px] text-ncmd-fg">{{ title }}</h1>
           <span class="shrink-0 rounded-[3px] border border-ncmd-muted px-1 text-[11px] leading-[17px] text-ncmd-muted">{{ current?.source?.toUpperCase() ?? '—' }}</span>
           <span class="shrink-0 rounded-[3px] border border-ncmd-muted px-1 text-[11px] leading-[17px] text-ncmd-muted">{{ qualityLabel }}</span>
+          <span
+            v-if="state.isPreview"
+            class="shrink-0 rounded-[3px] border border-amber-400/60 bg-amber-400/15 px-1.5 text-[11px] leading-[17px] text-amber-300"
+            :title="state.previewNote || '当前仅播放平台试听片段，完整版需对应平台会员或授权'"
+            data-preview-badge="true"
+          >试听</span>
           <IconButton
             :label="isFavorite() ? '取消收藏' : '收藏这首'"
             tone="dark"
@@ -1116,6 +1258,9 @@ function playFromQueue(i: number): void {
         <!-- 元信息：距副标题 11px -->
         <p class="mt-[6px] truncate text-[17px] leading-[24px] text-ncmd-muted">
           专辑：{{ album || '未知' }}&nbsp;&nbsp;歌手：{{ singer || '未知' }}&nbsp;&nbsp;来源：{{ current?.source?.toUpperCase() ?? '—' }}
+        </p>
+        <p v-if="state.isPreview" class="mt-1 truncate text-[13px] leading-[18px] text-amber-300/90">
+          {{ state.previewNote || '当前仅播放平台试听片段，完整版需对应平台会员或授权' }}
         </p>
 
         <!-- 页签切换器（shadcn-vue Tabs）：222x42，圆角 21px，位于 (1005,265) -->
@@ -1277,6 +1422,103 @@ function playFromQueue(i: number): void {
           </TabsContent>
 
           <TabsContent value="comment" class="mt-[16px] flex min-h-0 max-w-[680px] flex-1 flex-col pb-4">
+            <!-- 评论频道切换：站内跨设备同步评论 / 网易云公开评论 -->
+            <div class="mb-3 flex flex-wrap items-center gap-2 text-[13px] text-ncmd-muted">
+              <button
+                type="button"
+                class="min-h-[34px] rounded-full px-3 py-1 text-[12px] transition-colors"
+                :class="commentChannel === 'site' ? 'bg-white/15 text-ncmd-fg' : 'hover:bg-white/10 text-ncmd-muted'"
+                data-comment-channel="site"
+                @click="commentChannel = 'site'"
+              >站内评论<span v-if="siteCommentTotal" class="ml-1 opacity-75">{{ siteCommentTotal }}</span></button>
+              <button
+                type="button"
+                class="min-h-[34px] rounded-full px-3 py-1 text-[12px] transition-colors"
+                :class="commentChannel === 'wy' ? 'bg-white/15 text-ncmd-fg' : 'hover:bg-white/10 text-ncmd-muted'"
+                data-comment-channel="wy"
+                @click="commentChannel = 'wy'"
+              >网易云评论<span v-if="commentTotal" class="ml-1 opacity-75">{{ fmtLikes(commentTotal) }}</span></button>
+
+              <template v-if="commentChannel === 'site'">
+                <span v-if="siteTrackKey" class="ml-auto truncate text-[11px] text-ncmd-dim" :title="'稳定曲目 ID（防同名串歌）：' + siteTrackKey">
+                  曲目 ID · {{ siteTrackKey }}
+                </span>
+                <button
+                  type="button"
+                  class="rounded-full border border-white/15 px-2.5 py-0.5 text-[11px] text-ncmd-muted transition-colors hover:bg-white/10 hover:text-ncmd-fg disabled:opacity-40"
+                  :disabled="siteCommentLoading || !siteTrackKey"
+                  @click="loadSiteComments()"
+                >{{ siteCommentLoading ? '同步中…' : '刷新同步' }}</button>
+              </template>
+            </div>
+
+            <!-- 站内评论区（跨设备同步、登录鉴权、稳定曲目 ID、幂等去重） -->
+            <template v-if="commentChannel === 'site'">
+              <div class="mb-3 rounded-xl border border-white/10 bg-white/[0.04] p-3">
+                <p v-if="!siteTrackKey" class="text-[13px] text-ncmd-muted">
+                  当前曲目为本地音频或缺少平台唯一 ID，暂不支持跨设备站内评论。
+                </p>
+                <div v-else-if="musicWeb && !webAccount.signedIn.value" class="flex flex-wrap items-center justify-between gap-2 text-[13px] text-ncmd-muted">
+                  <span>登录后即可发表评论并跨设备实时同步。</span>
+                  <button
+                    type="button"
+                    class="min-h-[44px] rounded-full bg-ncmd-accent px-4 py-1.5 text-[13px] text-white transition-opacity hover:opacity-90"
+                    @click="goWebAccount"
+                  >去登录</button>
+                </div>
+                <form v-else class="flex flex-col gap-2" @submit.prevent="submitSiteComment">
+                  <textarea
+                    v-model="siteDraft"
+                    rows="2"
+                    maxlength="500"
+                    placeholder="写下你的听歌感受（跨设备自动同步，最多 500 字）…"
+                    class="w-full resize-none rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-[16px] leading-[22px] text-ncmd-fg outline-none placeholder:text-ncmd-dim focus:border-ncmd-accent"
+                    data-site-comment-input="true"
+                  />
+                  <div class="flex items-center justify-between gap-2 text-[12px] text-ncmd-dim">
+                    <span>{{ siteDraft.trim().length }} / 500</span>
+                    <button
+                      type="submit"
+                      class="min-h-[44px] rounded-full bg-ncmd-accent px-4 py-1.5 text-[13px] text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                      :disabled="siteSubmitting || !siteDraft.trim()"
+                      data-site-comment-submit="true"
+                    >{{ siteSubmitting ? '发送中…' : '发表评论' }}</button>
+                  </div>
+                </form>
+                <p v-if="siteCommentError" class="mt-2 text-[12px] text-ncmd-accent">{{ siteCommentError }}</p>
+              </div>
+
+              <div class="min-h-0 flex-1 overflow-y-auto pr-3" data-site-comment-list="true">
+                <p v-if="siteCommentLoading && !siteComments.length" class="text-[15px] text-ncmd-muted">同步评论中…</p>
+                <p v-else-if="!siteComments.length" class="text-[15px] text-ncmd-muted">还没有站内评论，来写下第一条吧。</p>
+                <article
+                  v-for="c in siteComments"
+                  :key="'site-' + c.id"
+                  class="mb-4 rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5"
+                  :data-site-comment-id="c.id"
+                >
+                  <div class="flex items-center justify-between gap-2 text-[13px]">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <span class="truncate font-medium text-ncmd-fg/85">{{ c.nick }}</span>
+                      <span v-if="c.mine" class="shrink-0 rounded-[3px] border border-ncmd-accent/50 px-1 text-[10px] leading-[15px] text-ncmd-accent">我</span>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-2 text-[12px] text-ncmd-fg/50">
+                      <span>{{ fmtCommentTime(c.created_at) }}</span>
+                      <button
+                        v-if="c.mine"
+                        type="button"
+                        class="text-ncmd-dim transition-colors hover:text-ncmd-accent"
+                        @click="removeSiteComment(c.id)"
+                      >删除</button>
+                    </div>
+                  </div>
+                  <p class="mt-1.5 whitespace-pre-wrap break-words text-[15px] leading-[24px] text-ncmd-fg">{{ c.body }}</p>
+                </article>
+              </div>
+            </template>
+
+            <!-- 网易云公开评论（保留原有能力） -->
+            <template v-else>
             <div class="mb-2 flex items-baseline gap-2 text-[13px] text-ncmd-muted">
               <div class="mr-2 flex items-center gap-1">
                 <button
@@ -1351,6 +1593,7 @@ function playFromQueue(i: number): void {
                 {{ commentLoading ? '加载中…' : '查看更多评论' }}
               </button>
             </div>
+            </template>
           </TabsContent>
 
           <TabsContent value="wiki" class="mt-[24px] text-[18px] leading-[30px] text-ncmd-dim">
@@ -1397,6 +1640,7 @@ function playFromQueue(i: number): void {
           <span class="truncate text-[18px] text-ncmd-fg">{{ title }}</span>
           <span class="shrink-0 rounded-[3px] border border-ncmd-muted px-1 text-[10px] leading-4 text-ncmd-muted">{{ current?.source?.toUpperCase() ?? '—' }}</span>
           <span class="shrink-0 rounded-[3px] border border-ncmd-muted px-1 text-[10px] leading-4 text-ncmd-muted">{{ qualityLabel }}</span>
+          <span v-if="state.isPreview" class="shrink-0 rounded-[3px] border border-amber-400/60 bg-amber-400/15 px-1 text-[10px] leading-4 text-amber-300">试听</span>
         </div>
         <div class="mt-[7px] truncate text-[17px] text-ncmd-muted">
           {{ singer }}<template v-if="state.duration"> · {{ fmt(state.currentTime) }} / {{ fmt(state.duration) }}</template>
