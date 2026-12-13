@@ -3,6 +3,7 @@ import App from './App.vue'
 import router from './router'
 import { ensureDesktopPlatform } from './lib/platform'
 import { useMembership, startMembershipAutoRefresh } from './lib/membership'
+import { startLxRepoAutoSync } from './lib/lx-repo-sync'
 import { musicWeb, webAccount } from './lib/web-account'
 import { library } from './lib/sync'
 import { initTheme } from './lib/theme'
@@ -31,10 +32,12 @@ if (musicWeb) {
   void webAccount.restore().finally(() => {
     void useMembership().restore()
     startMembershipAutoRefresh()
+    startLxRepoAutoSync()
   })
 } else {
   void useMembership().restore()
   startMembershipAutoRefresh()
+  startLxRepoAutoSync()
 }
 
 /**

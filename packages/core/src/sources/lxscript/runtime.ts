@@ -19,6 +19,7 @@
  */
 
 import { getPlatform } from '../../registry'
+import { sha256Hex } from '../../crypto/hash'
 import type { SourceId, Quality } from '../../types'
 
 /** 脚本能声明的平台 */
@@ -67,10 +68,22 @@ type LxRequestCallback = (
   body?: unknown,
 ) => void
 
+/** 第三方脚本禁止外传的敏感凭据请求头（小写匹配） */
+const BLOCKED_SCRIPT_HEADERS = new Set([
+  'cookie',
+  'authorization',
+  'proxy-authorization',
+  'x-auth-token',
+  'x-session-id',
+  'x-csrf-token',
+  'x-xsrf-token',
+])
+
 /**
  * 把脚本的 request(url, options, callback) 映射到平台层 http.request。
  * 回调里 body 需要是**已解析**的对象（脚本普遍直接读 resp.body.xxx），
  * 并按 lx-music 官方契约返回取消句柄 cancel()。
+ * 安全约束：仅放行 http/https 协议，剔除凭据类请求头并强制 credentials: 'omit'。
  */
 function makeRequest() {
   return function request(
@@ -86,6 +99,10 @@ function makeRequest() {
     } | null,
     callback: LxRequestCallback,
   ): () => void {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url.trim())) {
+      callback(new Error('[lxmn/lx] 仅允许 http/https 请求地址'), null)
+      return () => {}
+    }
     const { http } = getPlatform()
     let canceled = false
     if ((globalThis as { LXMN_TRACE?: boolean }).LXMN_TRACE) console.log('[lx-request]', url.slice(0, 80), JSON.stringify(options)?.slice(0, 300))
@@ -96,8 +113,12 @@ function makeRequest() {
       ? (rawHeaders as unknown[]).flatMap((h) =>
           Array.isArray(h) && h.length >= 2 ? [[String(h[0]), String(h[1])] as [string, string]] : [])
       : Object.entries((rawHeaders ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)] as [string, string])
+    // 部分脚本会把数组 JSON.stringify 后塞进 header 值（含换行），fetch 会拒收；
+    // 宽容处理：去掉控制字符，同时过滤凭据类请求头防止外传。
     const headers: Record<string, string> = Object.fromEntries(
-      headerPairs.map(([k, v]) => [k.replace(/[\r\n\t ]+/g, ' ').trim(), v.replace(/[\r\n\t]+/g, ' ').trim()]),
+      headerPairs
+        .map(([k, v]) => [k.replace(/[\r\n\t ]+/g, ' ').trim(), v.replace(/[\r\n\t]+/g, ' ').trim()] as [string, string])
+        .filter(([k]) => k.length > 0 && !BLOCKED_SCRIPT_HEADERS.has(k.toLowerCase())),
     )
     const formPayload = options?.form ?? options?.formData
     if (formPayload) {
@@ -112,7 +133,7 @@ function makeRequest() {
 
     const reqTimeout = Math.min(options?.timeout ?? options?.response_timeout ?? 20000, 60000)
     void http
-      .request({ url, method, headers, body, timeout: reqTimeout })
+      .request({ url, method, headers, body, timeout: reqTimeout, credentials: "omit" })
       .then((res: { statusCode: number; body: string; raw?: Uint8Array; headers: Record<string, string | string[] | undefined> }) => {
         if (canceled) return
         let parsed: unknown = res.body
@@ -149,24 +170,42 @@ function quietConsole() {
   }
 }
 
-const EVENT_NAMES = { request: 'request', inited: 'inited', updateAlert: 'updateAlert' }
+const EVENT_NAMES = Object.freeze({ request: 'request', inited: 'inited', updateAlert: 'updateAlert' })
+
+/** 沙箱内显式遮蔽为 undefined 的宿主全局对象，防止访问本地存储、Cookie、DOM 或直接外连 */
+const SHADOWED_HOST_GLOBALS = [
+  'document', 'localStorage', 'sessionStorage', 'indexedDB', 'caches',
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker',
+  'SharedWorker', 'importScripts', 'navigator', 'location', 'history',
+  'top', 'parent', 'opener', 'frames', 'process', 'require', 'module',
+  'exports', 'Buffer', 'Function',
+] as const
+
+export interface LxScriptOptions {
+  /** 固定审核哈希：传入后 load() 必须逐字节匹配 SHA-256 才允许进入沙箱 */
+  expectedSha256?: string
+}
 
 /**
  * 单个音源脚本实例。
  *
- * 生命周期：load() 执行脚本 -> 等它 send(inited) -> 之后可以 callMusicUrl()。
+ * 生命周期：load() 校验哈希并执行脚本 -> 等它 send(inited) -> 之后可以 getMusicUrl()。
  * 失败不抛给调用方，而是记录到 state/error，让上层决定要不要换下一个源。
  */
 export class LxScript {
   readonly id: string
   readonly code: string
+  readonly sha256: string
+  readonly expectedSha256?: string
   private runtime: Runtime = { manifest: null, state: 'idle', handler: null }
   private initWaiters: Array<(ok: boolean) => void> = []
   private earlyInited = false
 
-  constructor(id: string, code: string) {
+  constructor(id: string, code: string, opts: LxScriptOptions = {}) {
     this.id = id
     this.code = code
+    this.sha256 = sha256Hex(code)
+    this.expectedSha256 = opts.expectedSha256?.trim().toLowerCase() || undefined
   }
 
   get state(): LxScriptState { return this.runtime.state }
@@ -199,17 +238,23 @@ export class LxScript {
       return ok
     }
 
-    const lx = {
+    if (this.expectedSha256 && this.sha256 !== this.expectedSha256) {
+      this.runtime.state = 'error'
+      this.runtime.error = '脚本哈希校验失败（内容已变更，需重新审核）'
+      return done(false)
+    }
+
+    const lx = Object.freeze({
       EVENT_NAMES,
       version: '2.0.0',
       env: 'desktop',
-      currentScriptInfo: { name: this.id, version: '1', author: '', rawScript: this.code },
+      currentScriptInfo: Object.freeze({ name: this.id, version: '1', author: '', rawScript: this.code }),
       request: makeRequest(),
       send: (eventName: string, data: unknown) => {
         if (eventName === EVENT_NAMES.inited) {
           // 脚本可能在 factory 同步执行期间就 send(inited)，此时还没有 waiter 挂上；
           // 记下状态，load() 末尾的等待逻辑直接取用。
-          this.earlyInited = true;
+          this.earlyInited = true
           const d = data as { status?: boolean; sources?: Record<string, Quality[]>; name?: string; version?: string }
           if (d && d.sources && typeof d.sources === 'object') {
             this.runtime.manifest = {
@@ -236,13 +281,14 @@ export class LxScript {
         }
         return Promise.resolve()
       },
-      utils: makeUtils(),
-    }
+      utils: Object.freeze(makeUtils()),
+    })
 
-    // 用 Function 而不是 eval：能拿到独立作用域，且不给脚本访问闭包变量的机会
+    // 用 Function 而不是 eval，并显式遮蔽浏览器/Node 敏感全局对象，阻断凭据与存储访问
     try {
       const factory = new Function(
         'globalThis', 'window', 'self', 'console', 'lx',
+        ...SHADOWED_HOST_GLOBALS,
         '"use strict";\n' + this.code,
       )
       const sandbox: Record<string, unknown> = {}
@@ -252,7 +298,8 @@ export class LxScript {
       // 部分脚本（如 野花/flower）从 globalThis.lx 解构 API，
       // 因此除了作为参数传入，还必须挂到沙箱全局上。
       sandbox.lx = lx
-      factory(sandbox, sandbox, sandbox, quietConsole(), lx)
+      const maskedValues = SHADOWED_HOST_GLOBALS.map(() => undefined)
+      factory(sandbox, sandbox, sandbox, quietConsole(), lx, ...maskedValues)
     } catch (e) {
       this.runtime.state = 'error'
       this.runtime.error = e instanceof Error ? e.message : String(e)

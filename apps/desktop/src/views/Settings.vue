@@ -16,6 +16,7 @@ import { toast } from '@/lib/toast'
 import { useUserSources } from '@/lib/user-sources'
 import { sourcePool, syncScriptSources } from '@/lib/source-pool'
 import PrefsSettings from '@/components/settings/PrefsSettings.vue'
+import LxRepoSyncPanel from '@/components/settings/LxRepoSyncPanel.vue'
 import { useI18n } from '@/lib/i18n'
 
 const { t, tf } = useI18n()
@@ -353,6 +354,9 @@ const SKIN_DESC: Record<SkinId, string> = {
         {{ t('整串比对，不做分词：singer 是「周杰伦/费玉清」时，规则写「千里之外@周杰伦」不会命中，要写「千里之外」或「@费玉清」。') }}
       </p>
     </div>
+
+    <!-- ============ 上游 LX 音源目录同步 ============ -->
+    <LxRepoSyncPanel @pool-changed="refreshPool" />
 
     <!-- ============ 自定义音源 ============ -->
     <div class="mt-5 rounded-2xl border border-ncm-divider bg-white p-7">

@@ -68,6 +68,8 @@ export interface HttpRequestOptions {
   timeout?: number
   binary?: boolean
   rejectUnauthorized?: boolean
+  /** 浏览器 fetch 凭据策略：第三方脚本沙箱强制传 omit，禁止外传站内 Cookie */
+  credentials?: 'omit' | 'same-origin'
   lookup?: (
     hostname: string,
     options: unknown,

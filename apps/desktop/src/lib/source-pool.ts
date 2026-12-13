@@ -11,6 +11,7 @@
 import { getPlatform, sourcePool, type PoolEntry } from '@lxmn/core'
 import { subscription } from './subscription'
 import { userSourceEntries } from './user-sources'
+import { approvedCatalogPoolEntries } from './lx-repo-sync'
 
 // 让 fallback.ts 也能直接用同一个池实例
 export { sourcePool }
@@ -135,7 +136,10 @@ export async function syncScriptSources(): Promise<number> {
     })
   }
 
-  // 用户自己导入的脚本排在订阅之后（order 900+），不依赖会员状态
+  // 上游仓库已审核并固定哈希的目录源（默认 0 个，仅用户显式审核通过后注入，order 600+）
+  for (const e of approvedCatalogPoolEntries()) entries.push(e)
+
+  // 用户自己导入的脚本排在订阅与仓库目录之后（order 900+），不依赖会员状态且永不被仓库同步覆盖
   for (const e of userSourceEntries()) entries.push(e)
 
   await writeCache(cache)
