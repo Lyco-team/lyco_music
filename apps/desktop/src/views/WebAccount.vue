@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import MusicAllowance from '@/components/MusicAllowance.vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, Cloud, Crown, LogOut, RefreshCw, UserRound } from 'lucide-vue-next'
 import { webAccount } from '@/lib/web-account'
@@ -121,6 +122,7 @@ function copySubscription() {
           {{ error }}
           <button class="min-h-11 px-3 text-ncm-accent" @click="restore(true)">重试</button>
         </div>
+        <MusicAllowance v-if="profile" />
         <a v-if="!profile && !error" href="/api/account/start" class="primary mt-6">
           登录或注册 Lilyco 账号 <ArrowRight :size="18" />
         </a>

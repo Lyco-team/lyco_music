@@ -99,7 +99,7 @@ export async function saveText(filename: string, content: string): Promise<SaveR
 }
 
 /** 保存远程文件（音频） */
-export async function saveUrl(filename: string, url: string): Promise<SaveResult> {
+export async function saveUrl(filename: string, url: string, authorize?: () => Promise<void>): Promise<SaveResult> {
   const b = bridge()
   if (b?.saveFile) return remember(await b.saveFile({ filename, url, dir: savedDir() || undefined }))
   const source = new URL(url, location.href)
@@ -127,6 +127,9 @@ export async function saveUrl(filename: string, url: string): Promise<SaveResult
       : prefix[0] === 255 && ((prefix[1] ?? 0) & 224) === 224 ? (mime === 'audio/aac' ? 'aac' : 'mp3')
       : sig.startsWith('MAC ') ? 'ape' : prefix[0] === 26 && prefix[1] === 69 ? 'webm' : ''
     if (!detected || blob.size < 128) return { ok: false, error: '音频内容无效或不完整' }
+    if (authorize) {
+      try { await authorize() } catch (e) { return {ok:false,error:e instanceof Error ? e.message : "下载额度不足"} }
+    }
     const href = URL.createObjectURL(blob)
     try {
       downloadInBrowser(filename.replace(/\.[a-z0-9]+$/i, '') + '.' + detected, href)

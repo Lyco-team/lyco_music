@@ -71,6 +71,7 @@ export async function resolveWithFallback(
   item: MusicItem,
   quality: Quality,
   opts: {
+    fullOnly?: boolean
     allowCrossSource?: boolean
     exclude?: SourceId
     excludeReason?: 'trial' | 'failed'
@@ -82,6 +83,9 @@ export async function resolveWithFallback(
   const excludeReason = opts.excludeReason ?? 'trial'
   const attempts: SourceAttempt[] = []
 
+  if (opts.fullOnly && PREVIEW_ONLY_SOURCES.has(item.source)) {
+    throw new FallbackError('该来源无完整版本，请切换其他来源。', [], null)
+  }
   if (item.source === 'local') {
     const info = await getSource('local').getMusicUrl(item, quality)
     attempts.push({
@@ -125,7 +129,7 @@ export async function resolveWithFallback(
       })
       previewCandidate = { info, item, switched: false, attempts: [...attempts] }
       lastErr = new Error('[lxmn/fallback] 当前音源仅提供试听片段')
-      if (opts.allowCrossSource === false) return { ...previewCandidate, attempts }
+      if (!opts.fullOnly && opts.allowCrossSource === false) return { ...previewCandidate, attempts }
     } catch (e) {
       lastErr = e
       const message = e instanceof Error ? e.message : String(e)
@@ -135,7 +139,7 @@ export async function resolveWithFallback(
         status: 'failed',
         reason: summarizeSourceError(e),
       })
-      if (opts.allowCrossSource === false || !isUnplayableMessage(message)) {
+      if (!opts.fullOnly && (opts.allowCrossSource === false || !isUnplayableMessage(message))) {
         throw new FallbackError(message, attempts, e)
       }
     }
@@ -171,7 +175,8 @@ export async function resolveWithFallback(
   }
 
   if (opts.allowCrossSource === false) {
-    if (previewCandidate) return { ...previewCandidate, attempts }
+    if (opts.fullOnly && previewCandidate) throw new FallbackError('当前来源暂无完整版本，请换源。', attempts, lastErr)
+    if (!opts.fullOnly && previewCandidate) return { ...previewCandidate, attempts }
     const msg = lastErr instanceof Error ? lastErr.message : String(lastErr)
     throw new FallbackError(msg, attempts, lastErr)
   }
@@ -196,11 +201,25 @@ export async function resolveWithFallback(
         })
         return null
       }
-      const info = await getSource(match.source).getMusicUrl(match, quality)
+      let info: MusicUrlInfo | undefined
+      let originalError: unknown
+      try { info = await getSource(match.source).getMusicUrl(match, quality) }
+      catch (e) { originalError = e }
+      let viaScript = false
+      if ((!info || info.isPreview) && opts.fullOnly && sourcePool.list().some(s => s.enabled)) {
+        try {
+          const resolved = await sourcePool.getMusicUrl(match.source, toMusicInfo(match), quality, { timeoutMs: 3500 })
+          if (/^https:\/\//i.test(resolved.url)) {
+            info = { url: resolved.url, quality }
+            viaScript = true
+          }
+        } catch { /* Keep looking for a complete recording. */ }
+      }
+      if (!info) throw originalError || new Error('暂无可播放版本')
       if (!info.isPreview) {
         attempts.push({
           source: id,
-          label: sourceDisplayName(id),
+          label: sourceDisplayName(id) + (viaScript ? ' · LX' : ''),
           status: 'full',
           matchedTitle: match.name,
           matchedArtist: match.singer,
@@ -235,8 +254,9 @@ export async function resolveWithFallback(
     if (res?.kind === 'preview' && !previewCandidate) previewCandidate = res.outcome
   }
 
-  if (previewCandidate) return { ...previewCandidate, attempts }
+  if (!opts.fullOnly && previewCandidate) return { ...previewCandidate, attempts }
 
+  if (opts.fullOnly) throw new FallbackError('暂无可播放的完整版本，请尝试其他曲目。', attempts, lastErr)
   for (const id of previewSources) {
     const res = await probeSource(id)
     if (res?.kind === 'preview') return { ...res.outcome, attempts }

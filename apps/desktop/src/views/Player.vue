@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { access, membersOnlyFull } from '@/lib/music-access'
 /**
  * 播放器模式（深色）—— 实测规格：
  * 背景 #101010，底栏 #1d1d1d，高 102px
@@ -52,6 +53,9 @@ const player = usePlayer()
 const { t } = useI18n()
 
 const activeTab = ref('lyric')
+watch([() => player.current.value, activeTab], ([item, tab]) => {
+  if (item && tab === 'lyric') void player.requestLyrics(item)
+}, { immediate: true })
 const tabs = [
   { key: 'lyric', label: t('player.tab.lyric', '歌词') },
   { key: 'comment', label: t('player.tab.comment', '评论') },
@@ -1006,7 +1010,7 @@ async function downloadCurrent(): Promise<void> {
   try {
     const url = await player.ensureStreamUrl()
     const filename = safeFileName(t.name + ' - ' + t.singer) + '.' + audioExt(url)
-    const res = await saveUrl(filename, url)
+    const res = await saveUrl(filename, url, () => access('download', t, true))
     if (res.canceled) {
       toast('已取消下载')
       return
@@ -1062,7 +1066,8 @@ async function onMore(key: string): Promise<void> {
   if (key === 'source') { openPanel.value = 'source'; return }
 }
 /* ---- 歌曲换源与实际来源展示 ---- */
-const SOURCE_OPTIONS: SourceId[] = ['wy', 'kw', 'kg', 'mg', 'au', 'it']
+const SOURCE_OPTIONS = computed<SourceId[]>(() => membersOnlyFull()
+  ? ['wy', 'kw', 'kg', 'mg', 'au'] : ['wy', 'kw', 'kg', 'mg', 'au', 'it'])
 const SOURCE_LABELS: Record<string, string> = {
   wy: '网易云',
   kw: '酷我',
@@ -1096,6 +1101,7 @@ function attemptSummary(id: SourceId): string {
   const att = attemptFor(id)
   if (!att) return id === 'it' ? '官方 30s 试听' : ''
   if (att.status === 'full') return '可用'
+  if (membersOnlyFull() && att.status === 'preview') return '暂无完整版'
   if (att.status === 'preview') return '仅试听'
   return att.reason ? att.reason.slice(0, 26) : '不可播'
 }

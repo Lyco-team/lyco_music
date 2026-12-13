@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MusicAllowance from '@/components/MusicAllowance.vue'
 import { musicWeb, webAccount } from '@/lib/web-account'
 import { useI18n } from '@/lib/i18n'
 
@@ -9,13 +10,14 @@ const { t } = useI18n()
  * 购买 → 复制订阅链接 → 粘贴激活 → 一键补全全部第三方音源。
  * 全部走 @lxmn/core 的 SubscriptionClient，与移动端同一套协议。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useMembership } from '../lib/membership'
 import { useAccount } from '../lib/auth'
 
 const { status, busy, error, applyResult, isActive, plan, sources, restore, activate, refresh, clear, openShop,
         SHOP_URL, ANNUAL_PRICE_CNY } = useMembership()
 
+const appliedSources = computed(() => sources.value.filter(s => s.type === 'builtin' && applyResult.value.applied.includes(s.id)))
 const link = ref('')
 const account = musicWeb ? webAccount : useAccount()
 /**
@@ -63,8 +65,13 @@ onMounted(() => {
     </p>
 
     <div class="mt-7 grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <section v-if="musicWeb" class="rounded-banner border border-ncm-divider bg-white p-5">
+        <h2 class="text-xl font-semibold">Lilyco 音乐权益</h2>
+        <MusicAllowance />
+        <RouterLink to="/account" class="text-ncm-accent">管理账号与已有音乐会员 →</RouterLink>
+      </section>
       <!-- 价格卡 -->
-      <section class="rounded-banner border border-ncm-divider bg-white p-7">
+      <section v-else class="rounded-banner border border-ncm-divider bg-white p-7">
         <div class="flex items-end">
           <span class="text-[52px] font-extrabold leading-[56px] text-ncm-accent">¥{{ ANNUAL_PRICE_CNY }}</span>
           <span class="mb-2 ml-2 text-[17px] text-ncm-faint">/ 年</span>
@@ -137,10 +144,10 @@ onMounted(() => {
           <p class="mt-2 text-[15px] text-ncm-muted">{{ plan?.name }}</p>
           <p class="mt-1 text-[14px] text-ncm-faint">到期时间：{{ fmtDate(plan?.expiresAt ?? '') }}</p>
 
-          <p class="mt-4 text-[14px] text-ncm-faint">订阅包含的音源（{{ sources.length }}）</p>
+          <p class="mt-4 text-[14px] text-ncm-faint">当前已应用的内置音源（{{ appliedSources.length }}）</p>
           <div class="mt-2 flex flex-wrap gap-2">
             <span
-              v-for="s in sources"
+              v-for="s in appliedSources"
               :key="s.id"
               class="rounded-[6px] bg-white px-2.5 py-1 text-[13px] text-ncm-fg"
             >{{ s.name || s.id }}</span>
@@ -150,10 +157,11 @@ onMounted(() => {
           </p>
           <!-- 订阅清单是「产品计划」，客户端未必都已实现。
                不把未实现的算作已解锁，避免用户以为能听却搜不到歌。 -->
-          <p v-if="applyResult.unavailable.length" class="mt-3 text-[12px] text-[#c88a3a]">
+          <p v-if="!musicWeb && applyResult.unavailable.length" class="mt-3 text-[12px] text-[#c88a3a]">
             暂未支持：{{ applyResult.unavailable.join('、') }}（订阅包含，但当前版本尚未内置）
           </p>
-          <button type="button" class="mt-4 text-[14px] text-ncm-fainter hover:text-ncm-accent" @click="clear">
+          <p v-if="musicWeb" class="mt-2 text-xs text-ncm-muted">优先匹配完整版本。脚本源需通过审核，实际可播放的版本以曲目页为准。</p>
+          <button v-else type="button" class="mt-4 text-[14px] text-ncm-fainter hover:text-ncm-accent" @click="clear">
             退出会员
           </button>
         </div>

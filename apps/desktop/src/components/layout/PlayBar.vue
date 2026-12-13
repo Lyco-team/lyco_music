@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { access, membersOnlyFull } from '@/lib/music-access'
 /**
  * 底部播放条 —— 实测规格：
  * 高 102px，背景 #FBFCFE，贴顶进度条高 3~4px 全宽
@@ -288,7 +289,7 @@ async function downloadCurrent(): Promise<void> {
   try {
     const url = await player.ensureStreamUrl()
     const filename = safeFileName(`${t.name} - ${t.singer}`) + '.' + audioExt(url)
-    const res = await saveUrl(filename, url)
+    const res = await saveUrl(filename, url, () => access('download', t, true))
     if (res.canceled) {
       toast(tr('已取消下载'))
       return
@@ -375,7 +376,8 @@ async function onMore(key: string): Promise<void> {
 
 /* ---- 歌曲换源与实际来源展示 ---- */
 
-const SOURCE_OPTIONS: SourceId[] = ['wy', 'kw', 'kg', 'mg', 'au', 'it']
+const SOURCE_OPTIONS = computed<SourceId[]>(() => membersOnlyFull()
+  ? ['wy', 'kw', 'kg', 'mg', 'au'] : ['wy', 'kw', 'kg', 'mg', 'au', 'it'])
 const SOURCE_LABELS: Record<string, string> = {
   wy: '网易云',
   kw: '酷我',
@@ -414,6 +416,7 @@ function attemptSummary(id: SourceId): string {
   const att = attemptFor(id)
   if (!att) return id === 'it' ? tr('官方 30s 试听') : ''
   if (att.status === 'full') return tr('可用')
+  if (membersOnlyFull() && att.status === 'preview') return tr('暂无完整版')
   if (att.status === 'preview') return tr('仅试听')
   return att.reason ? att.reason.slice(0, 26) : tr('不可播')
 }

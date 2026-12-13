@@ -17,6 +17,17 @@ import './styles/main.css'
 
 // 安装平台适配器 + 注册内核里已移植的音源（幂等）
 ensureDesktopPlatform()
+// This cover ID consistently returns a NotAnImage response across NetEase CDN hosts.
+if (musicWeb) {
+  const image = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
+  if (image?.set) Object.defineProperty(HTMLImageElement.prototype, 'src', {
+    ...image,
+    set(this: HTMLImageElement, value: string) {
+      const broken = /^https?:\/\/p[0-9]+\.music\.126\.net\/[^/]+\/109951173892859076\.jpg(?:[?#]|$)/i.test(value)
+      image.set!.call(this, broken ? './art/cover-default.webp' : value)
+    },
+  })
+}
 startLxRepoAutoSync()
 
 /**

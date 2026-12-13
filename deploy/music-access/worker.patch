@@ -1,0 +1,67 @@
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,3 +1,4 @@
++import { usage, authorize, accessRequest, loginRequired } from "./access.mjs";
+ import {catalog} from "./lx-worker.mjs";
+ import {linkedMembership, lookupLinkedIdentity, membershipLink} from "./membership-link.js";
+ import {enabled as accountEnabled, handleResourceAccount, resourceUser} from "./resource-account.js";
+@@ -291,7 +292,24 @@
+   const seg = path.split('/').filter(Boolean); // ["api", ...]
+
+   // /api/px?url=<encoded>  （GET/POST 通用转发）
+-  if (path === '/api/px') return handlePx(request, url);
++  const check = async (action,key,commit) => {
++    const subject = await resourceUser(request, env)
++    if (!subject) return loginRequired()
++    return authorize(subject,userStub(env,'daily-music:'+subject),
++      ()=>lookupLinkedIdentity(env,subject,userStub(env,'membership-links-v1')),action,key,commit)
++  }
++  if (path === '/api/music/access') return accessRequest(request,check)
++  if (path === '/api/px') {
++    let target
++    try { target = new URL(url.searchParams.get('url')) } catch { return json({ok:false},400) }
++    const browse = request.method === 'GET' && [
++      'search.kuwo.cn/r.s','songsearch.kugou.com/song_search_v2',
++      'app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do',
++      'c.musicapp.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do'
++    ].includes(target.hostname+target.pathname)
++    if (!browse && !(await resourceUser(request,env))) return loginRequired()
++    return handlePx(request,url)
++  }
+
+   // GET /api/rank?id=hot
+   if (path === '/api/rank') {
+@@ -316,6 +334,7 @@
+
+   // GET /api/play?key=wy:<id>
+   if (path === '/api/play') {
++    if (!(await resourceUser(request,env))) return loginRequired()
+     const key = url.searchParams.get('key') || '';
+     const m = /^wy:(\d+)$/.exec(key);
+     if (!m) return json({ ok: false, error: '不支持的曲目 key' }, 400);
+@@ -346,6 +365,8 @@
+       }
+     }
+     if (payload.ok) {
++      const permission = await check('play',key,true)
++      if (!permission.ok) return permission
+       const name = url.searchParams.get('name');
+       if (name) {
+         await trackStub(env, key)
+@@ -381,7 +402,7 @@
+         .fetch('https://do/bump', { method: 'POST', body: JSON.stringify({ key, kind: 'play', weight: HEAT_WEIGHT.play }) })
+         .catch(() => {});
+     }
+-    return json(payload, payload.ok ? 200 : 404);
++    return json(payload.ok ? payload : {ok:false,available:false,reason:'no_full_stream',key,message:'当前音源无可用完整版，尝试其他来源。'});
+   }
+
+   // GET /api/me  POST /api/me {nick}
+@@ -756,6 +777,7 @@
+     const url = new URL(request.url);
+     const p = url.pathname;
+     const sql = this.sql;
++    if (p === '/music/usage' && request.method === 'POST') return usage(sql, await request.json())
+     if (p === '/membership/link' && request.method === 'POST') return membershipLink(request, sql);
+     if (p === '/profile') {
+       const nick = sql.exec(`SELECT v FROM nick`).toArray()[0]?.v || null;
