@@ -33,8 +33,17 @@ const busy = ref(false)
 const error = ref('')
 const lastSyncedAt = ref(0)
 const lastMessage = ref('')
+const autoEnabled = ref(false)
+const autoSyncing = ref(false)
+const autoError = ref('')
 
 let wired = false
+
+function mask(t: string): string {
+  if (!t) return ''
+  if (t.length <= 8) return t[0] + '****'
+  return t.slice(0, 4) + '****' + t.slice(-4)
+}
 
 function pull(): void {
   const s = library.snapshot()
@@ -45,6 +54,58 @@ function pull(): void {
   dislikes.value = [...s.dislikes]
 }
 
+export async function enableSyncForMembership(token?: string): Promise<boolean> {
+  const t = (token ?? (await subscription.token().catch(() => ''))).trim()
+  if (!t) return false
+  const current = await library.syncToken().catch(() => '')
+  if (current !== t) await library.configureSync(t)
+  configured.value = true
+  autoEnabled.value = true
+  tokenMask.value = mask(t)
+  autoSyncing.value = true
+  autoError.value = ''
+  try {
+    const r = await library.syncNow()
+    pull()
+    if (r.state === 'ok') lastSyncedAt.value = Date.now()
+    else if (r.state === 'error') autoError.value = r.reason
+    else if (r.state === 'disabled') {
+      configured.value = false
+      autoEnabled.value = false
+    }
+  } catch (e) {
+    autoError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    autoSyncing.value = false
+  }
+  return true
+}
+
+export async function stopSyncIfToken(token: string): Promise<void> {
+  const t = token.trim()
+  if (!t) return
+  const current = await library.syncToken().catch(() => '')
+  if (current !== t) return
+  await resetSyncSession('已退出账号，云同步已停止（本地收藏保留）')
+}
+
+export async function resetSyncSession(message = ''): Promise<void> {
+  await library.disableSync()
+  configured.value = false
+  autoEnabled.value = false
+  autoSyncing.value = false
+  tokenMask.value = ''
+  autoError.value = ''
+  error.value = ''
+  lastSyncedAt.value = 0
+  lastMessage.value = message
+}
+
+export async function reloadLibraryFromStorage(): Promise<void> {
+  await library.reload()
+  pull()
+}
+
 export function useSync() {
   if (!wired) {
     wired = true
@@ -53,18 +114,12 @@ export function useSync() {
 
   const server = computed(() => library.syncServer)
 
-  /** 掩码显示令牌，避免在界面上明文暴露订阅链接 */
-  function mask(t: string): string {
-    if (!t) return ''
-    if (t.length <= 8) return t[0] + '****'
-    return t.slice(0, 4) + '****' + t.slice(-4)
-  }
-
   async function restore(): Promise<void> {
     await library.load()
     pull()
     const r = await library.restoreSync()
     configured.value = r.configured
+    autoEnabled.value = r.configured
     lastSyncedAt.value = r.syncedAt
     pull()
     const t = await library.syncToken()
@@ -196,7 +251,9 @@ export function useSync() {
   return {
     library, favorites, playlists, history, trial, dislikes,
     configured, tokenMask, baseUrl, busy, error, lastSyncedAt, lastMessage, server,
+    autoEnabled, autoSyncing, autoError,
     restore, connect, connectWithMembership, disconnect, syncNow, pull,
+    enableSyncForMembership, stopSyncIfToken, resetSyncSession, reloadLibraryFromStorage,
     dislike, undislike,
     devices, devicesError, loadDevices, revokeDevice,
     isDisliked: (t: DislikeTarget | null | undefined): boolean => library.isDisliked(t),

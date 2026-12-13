@@ -11,15 +11,69 @@
  *   2. 一直不报错也不出声（CDN 挂着不回包）—— 用看门狗掐掉重来，
  *      否则界面会永远卡在加载态，用户只能自己去切歌。
  */
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { setPlaybackHandler, setSeekHandler, setStopHandler, takePendingResume, usePlayer } from '@/lib/player'
 import { bindAudioElement, useEqualizer } from '@/lib/equalizer'
-import { setMaxChannels, setOutputDevice } from '@/lib/audio-graph'
+import {
+  detachAudioGraph,
+  graphReady,
+  installAudioGestureUnlock,
+  isAudioGestureUnlocked,
+  isElementAttachedToGraph,
+  markAudioGestureUnlocked,
+  resumeAudioGraph,
+  setMaxChannels,
+  setOutputDevice,
+} from '@/lib/audio-graph'
+import { shouldBypassWebAudio } from '@/lib/audio-playback-policy'
 import { useSoundEffect } from '@/lib/sound-effect'
 import { prefs } from '@/lib/prefs'
 
 const player = usePlayer()
 const el = ref<HTMLAudioElement | null>(null)
+const audioKey = ref(0)
+
+function isElectronEnv(): boolean {
+  return typeof window !== 'undefined' && Boolean((window as unknown as { lxmnNative?: unknown }).lxmnNative)
+}
+
+async function degradeToNativeAudio(): Promise<HTMLAudioElement> {
+  const prev = el.value
+  if (prev) {
+    prev.pause()
+    prev.removeAttribute('src')
+    prev.load()
+  }
+  detachAudioGraph()
+  audioKey.value += 1
+  await nextTick()
+  const fresh = el.value
+  bindAudioElement(fresh)
+  if (!fresh) throw new Error('播放器尚未就绪')
+  await applySink()
+  return fresh
+}
+
+async function ensurePlayableAudio(src: string): Promise<HTMLAudioElement> {
+  let a = el.value
+  if (!a) throw new Error('播放器尚未就绪')
+  const pageOrigin = typeof location !== 'undefined' ? location.origin : ''
+  const bypass = shouldBypassWebAudio({
+    url: src,
+    pageOrigin,
+    isElectron: isElectronEnv(),
+    crossOriginAttr: a.crossOrigin,
+  })
+  if (bypass && isElementAttachedToGraph(a)) {
+    a = await degradeToNativeAudio()
+  } else if (graphReady()) {
+    const running = await resumeAudioGraph()
+    if (!running && isElementAttachedToGraph(a)) {
+      a = await degradeToNativeAudio()
+    }
+  }
+  return a
+}
 
 /** 多久没有任何加载进展就认为这条路走不通（秒） */
 const LOAD_TIMEOUT_MS = 15000
@@ -71,19 +125,20 @@ function applyRate(): void {
 }
 
 onMounted(() => {
-  // 音效图需要一个真实的 <audio> 元素；只有用户开过音效才会真正接上
+  installAudioGestureUnlock()
+  // 音效图需要一个真实的 <audio> 元素；只有用户开过音效且满足手势/同源条件才会真正接上
   bindAudioElement(el.value)
-  // 启动时若音效是开的，建图失败要能反映到设置界面
-  if (eq.enabled.value) eq.setEnabled(true)
-  sound.restore()
+  // 启动时若音效是开的，仅在手势可用环境自动建图，避免浏览器无手势创建 suspended AudioContext
+  if (eq.enabled.value && isAudioGestureUnlocked()) eq.setEnabled(true)
+  if (isAudioGestureUnlocked()) sound.restore()
   applyRate()
 })
 
 onMounted(() => {
   // 把「播放这个地址」的能力注入内核侧的状态机
   setPlaybackHandler(async (url: string) => {
-    const a = el.value
-    if (!a) throw new Error('播放器尚未就绪')
+    markAudioGestureUnlocked()
+    const a = await ensurePlayableAudio(url)
     // 重试时拿到的地址可能和上一次完全相同，而给 src 赋同一个值不会触发重新加载，
     // 必须先清掉再设，否则「重试」是个空动作。
     if (a.src === url) {
@@ -96,7 +151,10 @@ onMounted(() => {
     // 换 src 会把 playbackRate 重置成 1，必须每次重新灌
     applyRate()
     armWatchdog()
-    await a.play()
+    try { await a.play() } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return
+      throw e
+    }
   })
 })
 
@@ -139,7 +197,11 @@ watch(() => player.state.playing, p => {
   const a = el.value
   if (!a || !a.src) return
   if (p) {
-    void a.play().catch((e: unknown) => {
+    markAudioGestureUnlocked()
+    void (async () => {
+      if (graphReady()) await resumeAudioGraph()
+      await a.play()
+    })().catch((e: unknown) => {
       // 自动播放被系统拦下不算故障，保持暂停态等用户点
       if (e instanceof Error && e.name === 'NotAllowedError') return
       void player.recoverStreamError()
@@ -219,6 +281,7 @@ function applyChannels(): void {
     setMaxChannels(false)
     return
   }
+  if (!isAudioGestureUnlocked()) return
   if (!setMaxChannels(true)) prefs.maxOutputChannels = false
 }
 
@@ -249,6 +312,7 @@ function onError(): void {
 
 <template>
   <audio
+    :key="audioKey"
     ref="el"
     class="hidden"
     preload="none"

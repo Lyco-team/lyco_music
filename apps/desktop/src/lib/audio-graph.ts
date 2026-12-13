@@ -1,19 +1,18 @@
 /**
- * Web Audio 图（桌面端）—— 均衡器 / 混响 / 环绕 / 频谱共用这一张图。
+ * Web Audio 图（桌面端/网页端）—— 均衡器 / 混响 / 环绕 / 频谱共用这一张图。
  *
  *   <audio> → 10 段 peaking → ┬→ dry ────────────┬→ panner → analyser → 扬声器
  *                            └→ convolver → wet ─┘
  *
- * 为什么必须只有一个模块持有这张图：**一个 <audio> 只能
- * createMediaElementSource 一次**，第二次调用直接抛 InvalidStateError。
- * 以前只有均衡器在建图，现在混响/环绕/频谱都要接进来，谁先建谁就是唯一入口，
- * 散着写必然出现「开了均衡器就打不开环绕」。
- *
- * 图一旦建立就拆不掉（规范限制），所以：
- *   - 关掉某个效果 = 把对应节点的增益归零 / 断开那一支，而不是删节点；
- *   - 用户完全没开过任何音效时**不建图**，保持最原始的直通播放路径。
+ * 关键约束：
+ *   1. 一个 <audio> 只能 createMediaElementSource 一次，且图一旦建立就无法拆回原元素；
+ *   2. 用户未开启任何音效时绝不建图（含关闭 maxOutputChannels / reverb=0 / panner=0）；
+ *   3. 浏览器里绝不在无用户手势前创建 AudioContext，避免 suspended 卡死 00:00；
+ *   4. 跨域无 CORS 的音频（如酷我 CDN）严禁接入 MediaElementAudioSource，
+ *      否则 Chrome 会输出全零静音 —— 必须降级为原生 <audio> 播放。
  */
 import { ref } from 'vue'
+import { shouldBypassWebAudio } from './audio-playback-policy'
 
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const
 
@@ -39,22 +38,98 @@ export interface AudioGraph {
 let graph: AudioGraph | null = null
 let failed = false
 let boundEl: HTMLAudioElement | null = null
+let attachedEl: HTMLAudioElement | null = null
+let gestureUnlocked = false
+let gestureHooksInstalled = false
 
-/**
- * 用户希望的声道模式与输出设备。
- *
- * 为什么要单独存一份：这两项都可能**先于建图**被设置（用户上次开过，
- * 这次启动就自动开）。图是懒建的，建图那一刻得把这两个意愿补上，
- * 否则「设置里显示开着、实际没生效」。
- */
 let wantMaxChannels = false
 let wantSinkId = ''
 
-/** 建图失败的原因（界面上如实显示，而不是假装开着） */
+/** 建图失败或跨域降级原因（界面上如实显示，而不是假装开着） */
 const failure = ref('')
+
+function isElectronEnv(): boolean {
+  return typeof window !== 'undefined' && Boolean((window as unknown as { lxmnNative?: unknown }).lxmnNative)
+}
+
+function browserHasActivation(): boolean {
+  try {
+    const ua = (navigator as Navigator & { userActivation?: { isActive?: boolean; hasBeenActive?: boolean } }).userActivation
+    return Boolean(ua?.isActive || ua?.hasBeenActive)
+  } catch {
+    return false
+  }
+}
+
+export function isAudioGestureUnlocked(): boolean {
+  return isElectronEnv() || gestureUnlocked || browserHasActivation()
+}
+
+export function markAudioGestureUnlocked(): void {
+  gestureUnlocked = true
+  if (graph && graph.ctx.state === 'suspended') {
+    void graph.ctx.resume().catch(() => undefined)
+  }
+}
+
+/** 安装一次性手势解锁监听：浏览器里收到真实点击/按键后才允许激活 AudioContext */
+export function installAudioGestureUnlock(): void {
+  if (gestureHooksInstalled || typeof window === 'undefined') return
+  gestureHooksInstalled = true
+  const onGesture = (): void => {
+    markAudioGestureUnlocked()
+    if (!graph || graph.ctx.state === 'running') {
+      window.removeEventListener('pointerdown', onGesture, true)
+      window.removeEventListener('keydown', onGesture, true)
+      window.removeEventListener('touchstart', onGesture, true)
+    }
+  }
+  window.addEventListener('pointerdown', onGesture, { capture: true, passive: true })
+  window.addEventListener('keydown', onGesture, { capture: true, passive: true })
+  window.addEventListener('touchstart', onGesture, { capture: true, passive: true })
+}
 
 export function bindAudioElement(el: HTMLAudioElement | null): void {
   boundEl = el
+}
+
+export function isElementAttachedToGraph(el: HTMLAudioElement | null): boolean {
+  return Boolean(el && graph && attachedEl === el)
+}
+
+/**
+ * 释放当前 Web Audio 图（配合 AudioHost 重新挂载干净的原生 <audio> 使用）。
+ * 跨域音频降级或 AudioContext 被策略挂起时调用，确保播放立即恢复且有声。
+ */
+export function detachAudioGraph(): void {
+  const prev = graph
+  graph = null
+  attachedEl = null
+  failed = false
+  if (prev) {
+    try { prev.lfo?.stop() } catch { /* ignore */ }
+    try { prev.source.disconnect() } catch { /* ignore */ }
+    void prev.ctx.close().catch(() => undefined)
+  }
+}
+
+function isContextRunning(ctx: AudioContext): boolean {
+  return ctx.state === 'running'
+}
+
+/** 播放前尝试恢复 AudioContext；返回 true 表示可正常出声，false 表示仍被策略挂起需降级原生 */
+export async function resumeAudioGraph(): Promise<boolean> {
+  if (!graph) return true
+  if (isContextRunning(graph.ctx)) return true
+  try {
+    await Promise.race([
+      graph.ctx.resume(),
+      new Promise<void>((resolve) => setTimeout(resolve, 600)),
+    ])
+  } catch {
+    return false
+  }
+  return graph ? isContextRunning(graph.ctx) : true
 }
 
 export function graphFailure(): string {
@@ -68,6 +143,24 @@ export function graphReady(): boolean {
 export function ensureGraph(): AudioGraph | null {
   if (graph) return graph
   if (failed || !boundEl) return null
+
+  const activeUrl = boundEl.currentSrc || boundEl.src || ''
+  const pageOrigin = typeof location !== 'undefined' ? location.origin : ''
+  if (shouldBypassWebAudio({
+    url: activeUrl,
+    pageOrigin,
+    isElectron: isElectronEnv(),
+    crossOriginAttr: boundEl.crossOrigin,
+  })) {
+    failure.value = '当前跨域音频使用原生播放以保证正常出声，暂不启用音效'
+    return null
+  }
+
+  if (!isAudioGestureUnlocked()) {
+    // 浏览器无用户手势时不提前建图，避免创建 suspended AudioContext 导致播放卡在 00:00
+    return null
+  }
+
   try {
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (!Ctor) throw new Error('当前环境不支持 Web Audio')
@@ -107,8 +200,23 @@ export function ensureGraph(): AudioGraph | null {
     panner.connect(analyser)
     analyser.connect(ctx.destination)
 
-    graph = { ctx, source, filters, eqTail, dry, wet, convolver: null, panner, lfo: null, lfoDepth: null, analyser, defaultChannelCount: ctx.destination.channelCount }
-    void ctx.resume()
+    graph = {
+      ctx,
+      source,
+      filters,
+      eqTail,
+      dry,
+      wet,
+      convolver: null,
+      panner,
+      lfo: null,
+      lfoDepth: null,
+      analyser,
+      defaultChannelCount: ctx.destination.channelCount,
+    }
+    attachedEl = boundEl
+    failure.value = ''
+    void ctx.resume().catch(() => undefined)
     // 建图之前就设过的意愿，现在补上
     applyChannelMode(graph)
     if (wantSinkId) applyGraphSink(graph, wantSinkId)
@@ -118,6 +226,7 @@ export function ensureGraph(): AudioGraph | null {
     failure.value = e instanceof Error ? e.message : String(e)
     console.warn('[lxmn] 音效不可用，已回退到直通播放：', e)
     graph = null
+    attachedEl = null
     return null
   }
 }
@@ -127,13 +236,6 @@ export function getAnalyser(): AnalyserNode | null {
   return graph?.analyser ?? null
 }
 
-/**
- * 合成一段混响脉冲响应。
- *
- * 不打包 IR 音频文件：那要么多几百 KB 资源、要么得让用户自己找。
- * 这里用「指数衰减的白噪声 + 左右声道轻微去相关」合成，听感接近大厅混响，
- * 而且参数（时长）可以直接由强度推出来。
- */
 function buildImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
   const rate = ctx.sampleRate
   const length = Math.max(1, Math.floor(rate * seconds))
@@ -141,10 +243,8 @@ function buildImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch)
     for (let i = 0; i < length; i++) {
-      // 衰减曲线：前 10ms 保留一点直达声感，之后指数衰减
       const t = i / length
       const decay = Math.pow(1 - t, 2.6)
-      // 左右声道用不同的伪随机相位，避免听感「在正中间糊成一团」
       const jitter = ch === 0 ? 1 : 0.92
       data[i] = (Math.random() * 2 - 1) * decay * jitter
     }
@@ -152,15 +252,15 @@ function buildImpulse(ctx: AudioContext, seconds: number): AudioBuffer {
   return buffer
 }
 
-/** 混响强度 0..1（0 = 关闭）。开启时按强度生成 IR */
+/** 混响强度 0..1（0 = 关闭）。未建图且关闭时不触发建图 */
 export function setReverb(amount: number): boolean {
+  const v = Math.max(0, Math.min(1, amount))
+  if (v <= 0 && !graph) return true
   const g = ensureGraph()
   if (!g) return false
-  const v = Math.max(0, Math.min(1, amount))
   if (v <= 0) {
     g.wet.gain.setTargetAtTime(0, g.ctx.currentTime, 0.05)
     if (g.convolver) {
-      // 断开以省 CPU：卷积器即使 wet=0 也会一直算
       try { g.eqTail.disconnect(g.convolver) } catch { /* 已经断开 */ }
       g.convolver = null
     }
@@ -169,30 +269,23 @@ export function setReverb(amount: number): boolean {
   }
   if (!g.convolver) {
     const conv = g.ctx.createConvolver()
-    // 强度越大，尾巴越长（0.8s ~ 3.2s）
     conv.buffer = buildImpulse(g.ctx, 0.8 + v * 2.4)
     g.eqTail.connect(conv)
     conv.connect(g.wet)
     g.convolver = conv
   }
   g.wet.gain.setTargetAtTime(v * 0.75, g.ctx.currentTime, 0.05)
-  // 干声略降，避免「湿声叠上去整体变大破音」
   g.dry.gain.setTargetAtTime(1 - v * 0.25, g.ctx.currentTime, 0.05)
   return true
 }
 
-/**
- * 3D 环绕：让声音在左右之间缓慢摆动。
- *
- * 真正用 HRTF 的 PannerNode 对双声道音乐没有意义（它按单点声源算方位），
- * 反而会让人声听起来「偏到一边」。这里用 StereoPanner + 低频 LFO，
- * 是「环绕」这个诉求下最不容易出错的做法。
- */
+/** 3D 环绕。未建图且关闭时不触发建图 */
 export function setPanner(amount: number, speed: number): boolean {
-  const g = ensureGraph()
-  if (!g) return false
   const depth = Math.max(0, Math.min(1, amount))
   const hz = Math.max(0.02, Math.min(2, speed))
+  if (depth <= 0 && !graph) return true
+  const g = ensureGraph()
+  if (!g) return false
   if (depth <= 0) {
     if (g.lfo) {
       try { g.lfo.stop() } catch { /* 已停 */ }
@@ -220,18 +313,6 @@ export function setPanner(amount: number, speed: number): boolean {
 
 /* ---------------- 最大声道数输出（2.6） ---------------- */
 
-/**
- * 把 destination 切到「设备能处理的最大声道数」。
- *
- * lx 在 v2.8.0 做的就是这件事：`channelCountMode = 'max'` +
- * `channelCount = maxChannelCount`。原理是让 Chromium 按声卡的实际能力
- * 输出（5.1/7.1 声卡上，多声道源才不会被提前下混成双声道）。
- *
- * 规范里 AudioDestinationNode 的 channelCountMode 固定为 `explicit`，
- * 某些实现设成 `max` 会抛 InvalidStateError —— 所以这里分两步做，
- * 第二步失败也不影响第一步：单靠 `channelCount = maxChannelCount` 已经
- * 能让 destination 按 N 声道输出。
- */
 function applyChannelMode(g: AudioGraph): boolean {
   const dest = g.ctx.destination
   const max = Math.max(1, dest.maxChannelCount || 2)
@@ -245,7 +326,6 @@ function applyChannelMode(g: AudioGraph): boolean {
     }
     return true
   } catch (e) {
-    // 声卡报了个不认识的声道数时不要连累播放，只把原因留给界面
     failure.value = e instanceof Error ? e.message : String(e)
     return false
   }
@@ -253,12 +333,11 @@ function applyChannelMode(g: AudioGraph): boolean {
 
 /**
  * 开关「最大声道数输出」。
- *
- * 返回 false 表示这台机器上做不到（没有 Web Audio 或声卡拒绝），
- * 调用方据此把开关弹回去并说明原因 —— 不要留下一个「显示开着但不生效」。
+ * 关闭且尚未建图时只记录意愿，绝不提前创建 AudioContext 劫持原生 <audio>。
  */
 export function setMaxChannels(enable: boolean): boolean {
   wantMaxChannels = enable
+  if (!enable && !graph) return true
   const g = ensureGraph()
   if (!g) return false
   return applyChannelMode(g)
@@ -273,15 +352,6 @@ export function outputChannelInfo(): { max: number; current: number } | null {
 
 /* ---------------- 输出设备（2.5 与上面的图共存） ---------------- */
 
-/**
- * 换输出设备。
- *
- * 一旦建了 Web Audio 图，`<audio>.setSinkId()` 就**不再生效**了 ——
- * 声音已经被 createMediaElementSource 抽进图里，元素自己的输出端是空的。
- * 所以走图的时候必须改 `AudioContext.setSinkId()`（Chromium 110+）。
- * lx 遇到这个冲突是直接禁用设备选择并提示重启；我们两边都设，
- * 用户不用为了换耳机去关音效。
- */
 function applyGraphSink(g: AudioGraph, deviceId: string): void {
   const ctx = g.ctx as AudioContext & { setSinkId?: (id: string) => Promise<void> }
   if (typeof ctx.setSinkId !== 'function') return

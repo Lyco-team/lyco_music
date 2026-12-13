@@ -7,12 +7,25 @@ import {
   ListMusic, ListOrdered, FolderInput, Plus, Settings2,
 } from 'lucide-vue-next'
 import { useSync } from '@/lib/sync'
+import { musicWeb, webAccount } from '@/lib/web-account'
+import { useAccount } from '@/lib/auth'
 import { t } from '@/lib/i18n'
 
 const route = useRoute()
 const router = useRouter()
-const { playlists, restore } = useSync()
-onMounted(() => { void restore() })
+const { playlists, restore, configured: syncConfigured, autoSyncing } = useSync()
+const account = musicWeb ? webAccount : useAccount()
+onMounted(() => {
+  void restore()
+  void account.restore()
+})
+
+const sidebarAccountName = computed(() => account.profile.value?.username || t('topbar.login'))
+const sidebarSyncLabel = computed(() => {
+  if (!account.signedIn.value) return t('nav.account')
+  if (autoSyncing.value) return '同步中…'
+  return syncConfigured.value ? '云同步已开启' : '未开启云同步'
+})
 
 // 标签走 t()（7.4）：数组放在 computed 里，切语言时整排立刻跟着变
 const navMain = computed(() => [
@@ -78,6 +91,40 @@ const rowClass = 'mx-4 flex h-11 w-[calc(100%-2rem)] shrink-0 items-center gap-3
       </span>
       <span class="text-[22px] font-semibold tracking-tight text-ncm-fg">Lyco Music</span>
     </div>
+
+    <button
+      type="button"
+      class="mx-4 mb-3 flex w-[calc(100%-2rem)] shrink-0 items-center gap-2.5 rounded-xl border border-ncm-divider bg-white/70 px-3 py-2 text-left transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ncm-accent"
+      :class="route.path === '/account' ? 'border-ncm-accent/60 bg-white' : ''"
+      :aria-label="t('nav.account')"
+      @click="router.push('/account')"
+    >
+      <span class="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-ncm-accent/10 text-ncm-accent">
+        <img
+          v-if="account.signedIn.value && account.profile.value?.avatar"
+          :src="account.profile.value.avatar"
+          alt=""
+          class="size-full object-cover"
+          referrerpolicy="no-referrer"
+        />
+        <UserRound v-else :size="16" :stroke-width="1.9" aria-hidden="true" />
+      </span>
+      <span class="min-w-0 flex-1">
+        <span class="flex items-center gap-1.5">
+          <span class="truncate text-[13px] font-semibold text-ncm-fg">{{ sidebarAccountName }}</span>
+          <span v-if="account.vip.value" class="shrink-0 rounded-full bg-ncm-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-ncm-accent">VIP</span>
+        </span>
+        <span class="mt-0.5 flex items-center gap-1 truncate text-[11px] text-ncm-faint">
+          <span
+            v-if="account.signedIn.value"
+            class="size-1.5 shrink-0 rounded-full"
+            :class="syncConfigured ? 'bg-[#4ec97a]' : 'bg-ncm-fainter'"
+            aria-hidden="true"
+          />
+          <span class="truncate">{{ sidebarSyncLabel }}</span>
+        </span>
+      </span>
+    </button>
 
     <nav :aria-label="t('sidebar.group.discover')" class="flex flex-col gap-0.5">
       <button v-for="item in navMain" :key="item.key" type="button" :class="[rowClass, selected(item) ? 'bg-ncm-accent-nav font-semibold text-white' : 'text-ncm-muted hover:bg-black/5']" @click="go(item)">

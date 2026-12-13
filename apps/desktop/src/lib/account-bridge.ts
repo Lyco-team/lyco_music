@@ -15,6 +15,7 @@
 import type { AccountEntitlement } from './auth'
 import { subscription as client } from './subscription'
 import { reloadMembershipStatus } from './membership'
+import { enableSyncForMembership, resetSyncSession, stopSyncIfToken } from './sync'
 
 /** 服务端订阅文档的固定前缀，与 app.py 的 MUSIC_SUB_BASE 保持一致 */
 const SUB_BASE = 'https://lain42.top/studio/api/music/sub/'
@@ -123,6 +124,66 @@ export async function unbindMembershipFromAccount(): Promise<void> {
     await client.clear().catch(() => undefined)
     await reloadMembershipStatus().catch(() => undefined)
   }
+}
+
+/** 从订阅链接提取令牌（供网页版会员与云同步共用） */
+export function extractSubscriptionToken(subUrl: string): string {
+  const raw = String(subUrl ?? '').trim()
+  if (!raw) return ''
+  const m = /\/api\/music\/sub\/([^/?#]+)/.exec(raw)
+  return m && m[1] ? decodeURIComponent(m[1]) : ''
+}
+
+/** 网页端已验证会员的订阅链接 -> 自动激活本地订阅池与云同步 */
+export async function syncMembershipFromSubUrl(
+  subUrl: string,
+  options: { forceReplace?: boolean } = {},
+): Promise<AutoBindResult> {
+  const key = extractSubscriptionToken(subUrl)
+  if (!key) return { bound: false, licenseKey: '', product: '' }
+  const auto = readAuto()
+  const current = await client.token().catch(() => '')
+
+  if (!options.forceReplace && current && current !== key && current !== auto) {
+    return { bound: false, licenseKey: key, product: '' }
+  }
+
+  if (current === key) {
+    writeAuto(key)
+    await reloadMembershipStatus().catch(() => undefined)
+    await enableSyncForMembership(key).catch(() => undefined)
+    return { bound: true, licenseKey: key, product: '' }
+  }
+
+  try {
+    const doc = await client.fetch(subUrl)
+    await client.apply(doc)
+    writeAuto(key)
+    await reloadMembershipStatus().catch(() => undefined)
+    await enableSyncForMembership(key).catch(() => undefined)
+    return { bound: true, licenseKey: key, product: doc.plan.id }
+  } catch {
+    return { bound: false, licenseKey: key, product: '' }
+  }
+}
+
+/** 网页端退出或切号时解绑会员与同步；forceClear=true 时彻底清除防止跨号串用 */
+export async function unbindWebMembershipAndSync(forceClear = false): Promise<void> {
+  const auto = readAuto()
+  writeAuto('')
+  if (forceClear) {
+    await client.clear().catch(() => undefined)
+    await reloadMembershipStatus().catch(() => undefined)
+    await resetSyncSession('').catch(() => undefined)
+    return
+  }
+  if (!auto) return
+  const current = await client.token().catch(() => '')
+  if (current === auto) {
+    await client.clear().catch(() => undefined)
+    await reloadMembershipStatus().catch(() => undefined)
+  }
+  await stopSyncIfToken(auto).catch(() => undefined)
 }
 
 /** 订阅文档地址（给界面展示用） */
