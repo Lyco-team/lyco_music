@@ -8,6 +8,11 @@ on:
     # 与「推 main + 推 tag」叠加会并发两个同名发布、互相删资产。
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: Build and verify the Android artifact without publishing a release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -21,6 +26,7 @@ env:
 
 jobs:
   windows:
+    if: inputs.android_only != true
     name: Windows (msi / exe)
     runs-on: windows-latest
     continue-on-error: true
@@ -55,6 +61,7 @@ jobs:
           retention-days: 14
 
   macos:
+    if: inputs.android_only != true
     name: macOS (dmg)
     runs-on: macos-latest
     continue-on-error: true
@@ -127,7 +134,7 @@ jobs:
   android:
     name: Android (apk)
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: ${{ inputs.android_only != true }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -213,7 +220,17 @@ jobs:
           LXMN_KEYSTORE_PASSWORD: ${{ secrets.LXMN_KEYSTORE_PASSWORD }}
           LXMN_KEY_ALIAS: ${{ secrets.LXMN_KEY_ALIAS }}
           LXMN_KEY_PASSWORD: ${{ secrets.LXMN_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -eo pipefail
+          for delay in 0 30 90; do
+            sleep "$delay"
+            if ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/android-build.log"; then
+              exit 0
+            fi
+            grep -Eq 'Received status code (429|502|503|504)|Read timed out' "$RUNNER_TEMP/android-build.log" || exit 1
+          done
+          exit 1
 
       # 直接问 Android 构建工具「这个包是谁签的」，而不是相信上面的配置。
       # 签名回退是静默的，只有验签才能发现发出去的是 debug 包。
@@ -261,6 +278,7 @@ jobs:
           retention-days: 14
 
   ios:
+    if: inputs.android_only != true
     name: iOS (unsigned ipa)
     runs-on: macos-latest
     continue-on-error: true
@@ -334,7 +352,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [windows, macos, linux, android, ios]
-    if: always()
+    if: always() && !cancelled() && inputs.android_only != true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
