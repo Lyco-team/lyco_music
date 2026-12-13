@@ -10,11 +10,11 @@
  * 宁可补不到，也不要把另一首歌的歌词/评论显示在这首歌上。
  */
 import { getSource, hasSource, type MusicItem, type SourceId } from '@lxmn/core'
-import { pickBestMatch } from './fallback'
+import { fallbackKeyword, pickBestMatch } from './fallback'
 
 /** 缓存 key 用「歌名 + 歌手」而不是 songmid：不同平台的 id 本来就不通用 */
 function keyOf(item: MusicItem): string {
-  return `${String(item.name ?? '').trim()}|${String(item.singer ?? '').trim()}`
+  return `${String(item.name ?? '').trim()}|${String(item.singer ?? '').trim()}|${String(item.interval ?? '')}`
 }
 
 /** 命中的条目；null 表示找过但没有（也要缓存，避免反复搜同一首） */
@@ -27,7 +27,7 @@ const inflight = new Map<string, Promise<MusicItem | null>>()
  * 找同一首歌在别的平台上的条目。
  *
  * @param item 当前曲目
- * @param only 只在这一个音源里找（比如只要网易云，为了拿翻译/罗马音/评论）
+ * @param only 只在这一个音源里找（比如只要网易云，为了拿翻译/罗马音/评论，或手动选源）
  */
 export async function findSameSong(item: MusicItem, only?: SourceId): Promise<MusicItem | null> {
   const key = keyOf(item) + '|' + (only ?? 'any')
@@ -38,8 +38,8 @@ export async function findSameSong(item: MusicItem, only?: SourceId): Promise<Mu
   const task = (async (): Promise<MusicItem | null> => {
     const ids: SourceId[] = only
       ? [only]
-      : (['wy', 'mg', 'kw', 'kg'] as SourceId[])
-    const keyword = (String(item.name ?? '') + ' ' + String(item.singer ?? '')).trim()
+      : (['wy', 'kw', 'mg', 'kg', 'au'] as SourceId[])
+    const keyword = fallbackKeyword(item) || (String(item.name ?? '') + ' ' + String(item.singer ?? '')).trim()
     if (!keyword) return null
 
     for (const id of ids) {
@@ -48,7 +48,7 @@ export async function findSameSong(item: MusicItem, only?: SourceId): Promise<Mu
       const source = getSource(id)
       if (!source.musicSearch) continue
       try {
-        const found = await source.musicSearch(keyword, 1, 10)
+        const found = await source.musicSearch(keyword, 1, 15)
         const match = pickBestMatch(item, found.list)
         if (match) return match
       } catch {

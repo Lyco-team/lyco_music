@@ -20,6 +20,7 @@ import { formatSinger, formatPlayTime } from './util'
 
 const SEARCH_URL = 'https://search.kuwo.cn/r.s'
 const URL_API = 'https://antiserver.kuwo.cn/anti.s'
+const MOBI_URL_API = 'https://mobi.kuwo.cn/mobi.s'
 const LYRIC_API = 'https://m.kuwo.cn/newh5/singles/songinfoandlrc'
 const PIC_API = 'https://artistpicserver.kuwo.cn/pic.web'
 
@@ -162,34 +163,102 @@ export function handleKwSearchItem(raw: unknown): MusicItem | null {
  * 这比报错更糟：用户点了 A 歌，听到 B 歌。所以必须识别出来。
  * 判断依据是那个固定文件名 —— 它是服务端写死的兜底资源，不是任何真实歌曲。
  */
+/**
+ * 占位音频识别：
+ * - antiserver 对无版权/VIP 曲目固定返回 `588957081.mp3`；
+ * - 官方公开 mobi.s（f=web，严禁伪造车机/OEM 绕过会员）对受限曲目返回
+ *   `type=1`、`rid` 与请求不符（如 `260839262`）或极短 11 秒提示音频。
+ */
 const PLACEHOLDER_MARKERS = ['588957081']
 
 function isPlaceholderUrl(url: string): boolean {
   return PLACEHOLDER_MARKERS.some(m => url.includes(m))
 }
 
+function isMobiPlaceholder(
+  data: { rid?: string | number; type?: number; bitrate?: number; duration?: number; url?: string } | undefined,
+  songmid: string,
+): boolean {
+  if (!data?.url || isPlaceholderUrl(data.url)) return true
+  if (data.type !== undefined && Number(data.type) !== 0) return true
+  if (data.rid !== undefined && String(data.rid) !== String(songmid)) return true
+  if (data.bitrate !== undefined && Number(data.bitrate) <= 1) return true
+  if (data.duration !== undefined && Number(data.duration) > 0 && Number(data.duration) <= 15) return true
+  return false
+}
+
 /**
- * 取流。
- *
- * flac 实测 code=-1（无权限），所以无损档位直接降级到 mp3 请求。
- * 拿到占位地址时抛错而不是返回 —— 上层会去试别的音源，用户最终听到的是对的歌。
+ * 取流（严格遵守授权，仅调用官方公开接口，不伪造车机/会员标识）：
+ * 1. 先走官方公开 `antiserver.kuwo.cn`（mp3/aac）；
+ * 2. 若返回占位音频或失败，再尝试官方公开 `mobi.kuwo.cn/mobi.s?f=web`（320k -> 128k 降档，
+ *    并带 rid/type/duration 防占位校验；受限曲目诚实抛错让上层换源）。
  */
 async function getMusicUrl(songInfo: MusicItem, quality: Quality): Promise<MusicUrlInfo> {
   const { http } = getPlatform()
-  const format = quality === 'flac' || quality === 'flac24bit' ? 'mp3' : quality === '128k' ? 'aac' : 'mp3'
-  const url = `${URL_API}?type=convert_url3&rid=MUSIC_${songInfo.songmid}&format=${format}&response=url`
-  const res = await http.request({ url, method: 'GET' })
-  if (res.statusCode !== 200) throw new Error(`[lxmn/kw] HTTP ${res.statusCode}`)
+  const songmid = String(songInfo.songmid ?? songInfo.id ?? '').replace(/^MUSIC_/, '')
+  let sawPlaceholder = false
+  let lastErr: Error | null = null
 
-  const parsed = JSON.parse(res.body) as { code?: number; url?: string; msg?: string }
-  if (!parsed.url) {
-    throw new Error(`[lxmn/kw] 该歌曲暂无可播放地址（${parsed.msg || '版权受限或已下架'}）`)
+  // 1. 酷我官方公开 antiserver
+  const formats = quality === '128k' ? (['aac', 'mp3'] as const) : (['mp3', 'aac'] as const)
+  for (const format of formats) {
+    try {
+      const url = `${URL_API}?type=convert_url3&rid=MUSIC_${songmid}&format=${format}&response=url`
+      const res = await http.request({ url, method: 'GET' })
+      if (res.statusCode !== 200) {
+        lastErr = new Error(`[lxmn/kw] HTTP ${res.statusCode}`)
+        continue
+      }
+      const parsed = JSON.parse(res.body) as { code?: number; url?: string; msg?: string }
+      if (!parsed.url) {
+        lastErr = new Error(`[lxmn/kw] 该歌曲暂无可播放地址（${parsed.msg || '版权受限或已下架'}）`)
+        continue
+      }
+      if (isPlaceholderUrl(parsed.url)) {
+        sawPlaceholder = true
+        continue
+      }
+      return { url: parsed.url, quality: format === 'aac' && quality === '128k' ? '128k' : quality, type: format }
+    } catch (e) {
+      lastErr = e instanceof Error ? e : new Error(String(e))
+    }
   }
-  if (isPlaceholderUrl(parsed.url)) {
+
+  // 2. 兜底酷我官方公开 web mobi.s（免费曲目支持 320k/128k，受限曲目诚实返回 type=1 占位并被拒）
+  const mobiChain: Array<{ br: string; q: Quality }> =
+    quality === '128k'
+      ? [{ br: '128kmp3', q: '128k' }]
+      : [{ br: '320kmp3', q: '320k' }, { br: '128kmp3', q: '128k' }]
+
+  for (const step of mobiChain) {
+    try {
+      const mobiUrl = `${MOBI_URL_API}?f=web&type=convert_url_with_sign&rid=${encodeURIComponent(songmid)}&br=${step.br}`
+      const res = await http.request({ url: mobiUrl, method: 'GET', timeout: 10000 })
+      if (res.statusCode !== 200) continue
+      const parsed = JSON.parse(res.body) as {
+        code?: number
+        data?: { rid?: string | number; type?: number; bitrate?: number; duration?: number; format?: string; url?: string }
+      }
+      if (parsed.code === 200 && parsed.data?.url) {
+        if (isMobiPlaceholder(parsed.data, songmid)) {
+          sawPlaceholder = true
+          break
+        }
+        return {
+          url: parsed.data.url.replace(/^http:\/\//i, 'https://'),
+          quality: step.q,
+          type: parsed.data.format || 'mp3',
+        }
+      }
+    } catch {
+      // 网络或解析异常，保留原错误
+    }
+  }
+
+  if (sawPlaceholder) {
     throw new Error('[lxmn/kw] 该歌曲暂无可播放地址（服务端仅返回占位音频）')
   }
-  // 服务端给的地址带时效签名；实际拿到的格式以请求的为准
-  return { url: parsed.url, quality, type: format }
+  throw lastErr ?? new Error('[lxmn/kw] 该歌曲暂无可播放地址（版权受限或已下架）')
 }
 
 async function getLyric(songInfo: MusicItem): Promise<LyricInfo> {

@@ -6,9 +6,20 @@
  * `local` 是本机文件（从网易云下载目录等处导入），它不联网、没有搜索、
  * 也不参与串源兜底 —— 见 sources/local.ts 与 fallback.ts 的短路判断。
  */
-export type SourceId = 'kw' | 'kg' | 'tx' | 'wy' | 'mg' | 'bd' | 'xm' | 'local'
+export type SourceId = 'kw' | 'kg' | 'tx' | 'wy' | 'mg' | 'bd' | 'xm' | 'au' | 'it' | 'local'
 
 export type Quality = '128k' | '320k' | 'flac' | 'flac24bit' | 'hires' | 'atmos' | 'master'
+
+/** 单次取流中每个音源的尝试与失败原因记录（用于诊断与手动选源展示） */
+export interface SourceAttempt {
+  source: SourceId
+  label: string
+  status: 'full' | 'preview' | 'failed' | 'skipped'
+  reason?: string
+  matchedTitle?: string
+  matchedArtist?: string
+  matchedDuration?: string
+}
 
 export interface MusicSourceMeta {
   name: string

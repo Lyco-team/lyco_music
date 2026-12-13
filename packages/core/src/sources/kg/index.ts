@@ -23,9 +23,18 @@
 import type { MusicSource, MusicItem, LyricInfo, PicInfo, MusicUrlInfo, Quality, SearchResult } from '../../types'
 import { registerSource, setSupportQuality } from '../registry'
 import { getPlatform } from '../../registry'
-import { extractVariantTags } from '../../fallback'
+import { artistAliases, extractVariantTags, normTitle } from '../../fallback'
 import { intervalSeconds } from '../../util/duration'
 import { formatSinger, formatPlayTime, sizeFormate, decodeName } from './util'
+
+/** 酷狗 playInfo 触发 errcode:1002 频控后的短暂冷却时间，避免连续请求放大封禁 */
+const RATE_LIMIT_COOLDOWN_MS = 15_000
+let rateLimitedUntil = 0
+
+/** 仅供单测重置酷狗频控冷却窗口 */
+export function resetKgRateLimit(): void {
+  rateLimitedUntil = 0
+}
 
 const SEARCH_URL = 'https://songsearch.kugou.com/song_search_v2'
 const PLAY_URL = 'https://m.kugou.com/app/i/getSongInfo.php'
@@ -105,8 +114,11 @@ type PlayInfoOutcome =
   | { kind: 'rate_limited'; error: string }
   | { kind: 'empty' }
 
-/** 问 playInfo 要一个地址；命中频控立刻上抛信号，避免继续连打放大限流 */
+/** 问 playInfo 要一个地址；命中频控立刻上抛信号并进入短暂冷却，避免继续连打放大限流 */
 async function tryPlayInfo(hash: string): Promise<PlayInfoOutcome> {
+  if (Date.now() < rateLimitedUntil) {
+    return { kind: 'rate_limited', error: '请求过于频繁（冷却中）' }
+  }
   const { http } = getPlatform()
   const res = await http.request({ url: `${PLAY_URL}?cmd=playInfo&hash=${hash.toUpperCase()}`, method: 'GET' })
   if (res.statusCode !== 200) return { kind: 'empty' }
@@ -119,6 +131,7 @@ async function tryPlayInfo(hash: string): Promise<PlayInfoOutcome> {
     fileSize?: number
   }
   if (parsed.errcode === 1002 || /频繁|too many|rate/i.test(String(parsed.error ?? ''))) {
+    rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS
     return { kind: 'rate_limited', error: parsed.error || '请求过于频繁' }
   }
   if (!parsed.url) return { kind: 'empty' }
@@ -168,16 +181,8 @@ async function getMusicUrl(songInfo: MusicItem, quality: Quality): Promise<Music
   throw new Error('[lxmn/kg] 该歌曲暂无可播放地址（版权受限或需要付费）')
 }
 
-/** 归一化标题，用于判断「是不是同一首歌」 */
-function normTitle(v: unknown): string {
-  return String(v ?? '')
-    .toLowerCase()
-    .replace(/[（(【\[].*?[）)】\]]/g, '')
-    .replace(/[\s\-_·,，.。!！?？'"“”‘’]/g, '')
-}
-
 /**
- * 在同一次搜索里找出「同名 + 歌手对得上」的免费版本 hash。
+ * 在同一次搜索里找出「同名 + 歌手别名对得上 + 版本与时长一致」的免费版本 hash。
  *
  * 只返回 priv=0 且 pay=0 的 —— 那些才是确定能播的。
  * 匹配故意收紧：宁可找不到，也不要串到翻唱或同名歌上。
@@ -185,8 +190,8 @@ function normTitle(v: unknown): string {
 async function findFreeVersions(songInfo: MusicItem): Promise<string[]> {
   const { http } = getPlatform()
   const wantTitle = normTitle(songInfo.name)
-  const wantSinger = normTitle(String(songInfo.singer ?? '').split(/[\/、&,，]/)[0])
-  if (!wantTitle || !wantSinger) return []
+  const wantAliases = artistAliases(songInfo.singer)
+  if (!wantTitle || !wantAliases.length) return []
 
   try {
     const query = new URLSearchParams({
@@ -210,14 +215,15 @@ async function findFreeVersions(songInfo: MusicItem): Promise<string[]> {
       // 字段名是 Privilege / PayType（不是 Priv / Pay）—— 实测确认
       if (Number(info.Privilege ?? 0) !== 0 || Number(info.PayType ?? 0) !== 0) continue
       const candName = `${decodeName(info.SongName)} ${decodeName(info.Suffix)}`.trim()
-      if (normTitle(info.SongName) !== wantTitle && normTitle(info.OriSongName) !== wantTitle) continue
+      if (normTitle(decodeName(info.SongName)) !== wantTitle && normTitle(decodeName(info.OriSongName)) !== wantTitle) continue
       // 版本标签与时长校验，防止把原曲换成 DJ/变速/无伴奏版（串歌）
       const candTags = extractVariantTags(candName)
       if (candTags.size !== wantTags.size || [...wantTags].some(t => !candTags.has(t))) continue
       const candDur = Number(info.Duration ?? 0)
       if (wantDur >= 30 && candDur >= 30 && Math.abs(candDur - wantDur) > Math.max(30, wantDur * 0.2)) continue
-      const singer = normTitle(String(info.SingerName ?? '').split(/[\/、&,，]/)[0])
-      if (!singer.includes(wantSinger) && !wantSinger.includes(singer)) continue
+      const candAliases = artistAliases(String(info.SingerName ?? ''))
+      const singerOk = wantAliases.some(w => candAliases.some(s => Boolean(w && s && (s.includes(w) || w.includes(s)))))
+      if (!singerOk) continue
       const h = String(info.FileHash ?? '').toUpperCase()
       if (h && !out.includes(h)) out.push(h)
     }

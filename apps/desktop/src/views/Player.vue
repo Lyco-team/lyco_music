@@ -13,7 +13,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
-import { findLineIndex, getSource, hasSource, parseCommentContent, type MusicComment, type MusicItem, type SourceId } from '@lxmn/core'
+import { findLineIndex, getSource, hasSource, parseCommentContent, sourceDisplayName, type MusicComment, type MusicItem, type SourceAttempt, type SourceId } from '@lxmn/core'
 import { viewLyric } from '@/lib/lyric-view'
 import { prefs } from '@/lib/prefs'
 import { findSameSong } from '@/lib/same-song'
@@ -950,7 +950,7 @@ const moreItems = computed(() => {
       ? { key: 'dislike', label: '取消不喜欢', hint: '恢复推荐与播放' }
       : { key: 'dislike', label: '不喜欢这首歌', hint: '加入屏蔽规则，之后自动跳过' },
     lyricItem,
-    { key: 'source', label: '歌曲换源', hint: '当前 ' + t.source.toUpperCase() },
+    { key: 'source', label: '歌曲换源', hint: '当前 ' + (actualSourceDisplay.value || sourceDisplayName(t.source)) },
     rateItem,
     eqItem,
     sleepItem,
@@ -1060,29 +1060,54 @@ async function onMore(key: string): Promise<void> {
   if (key === 'dislike') { await toggleDislike(); return }
   if (key === 'source') { openPanel.value = 'source'; return }
 }
-/* ---- 歌曲换源 ---- */
-const SOURCE_LABELS: Record<string, string> = { wy: '网易云', kw: '酷我', kg: '酷狗', mg: '咪咕' }
+/* ---- 歌曲换源与实际来源展示 ---- */
+const SOURCE_OPTIONS: SourceId[] = ['wy', 'kw', 'kg', 'mg', 'au', 'it']
+const SOURCE_LABELS: Record<string, string> = {
+  wy: '网易云',
+  kw: '酷我',
+  kg: '酷狗',
+  mg: '咪咕',
+  au: 'Audius',
+  it: 'Apple 试听',
+  local: '本地',
+}
 const switching = ref('')
 
-async function switchSource(source: string): Promise<void> {
+const activeSourceId = computed<SourceId | null>(() => state.actualSource ?? state.playingItem?.source ?? current.value?.source ?? null)
+const actualSourceDisplay = computed(() => {
+  const id = activeSourceId.value
+  return id ? (SOURCE_LABELS[id] ?? sourceDisplayName(id)) : '—'
+})
+const originSourceDisplay = computed(() => {
+  const id = current.value?.source
+  return id ? (SOURCE_LABELS[id] ?? sourceDisplayName(id)) : ''
+})
+
+function attemptFor(id: SourceId): SourceAttempt | undefined {
+  return state.sourceAttempts.find(a => a.source === id)
+}
+
+function attemptSummary(id: SourceId): string {
+  if (switching.value === id) return '切换中…'
+  if (activeSourceId.value === id && state.url) {
+    return state.isPreview ? '当前试听' : '当前播放'
+  }
+  const att = attemptFor(id)
+  if (!att) return id === 'it' ? '官方 30s 试听' : ''
+  if (att.status === 'full') return '可用'
+  if (att.status === 'preview') return '仅试听'
+  return att.reason ? att.reason.slice(0, 26) : '不可播'
+}
+
+async function switchSource(source: SourceId | 'auto'): Promise<void> {
   const t = current.value
   if (!t || switching.value) return
-  if (t.source === source) { openPanel.value = 'none'; return }
   switching.value = source
   try {
-    const found = await findSameSong(t, source as never)
-    if (!found) {
-      toast((SOURCE_LABELS[source] ?? source) + ' 里没找到这首歌')
-      return
-    }
-    const queue = [...state.queue]
-    const at = queue.findIndex(x => x.source === t.source && String(x.songmid) === String(t.songmid))
-    if (at >= 0) queue[at] = found
-    openPanel.value = 'none'
-    await player.play(found, queue.length ? queue : undefined)
-    toast('已换到 ' + (SOURCE_LABELS[source] ?? source))
+    const res = await player.selectSource(source)
+    if (res.ok) openPanel.value = 'none'
+    toast(res.message)
   } catch (e) {
-    // 未捕获的拒绝会让 Vue 组件树报错、底栏整个消失，必须自己兜住
     toast('换源失败：' + (e instanceof Error ? e.message : String(e)))
   } finally {
     switching.value = ''
@@ -1207,7 +1232,14 @@ function playFromQueue(i: number): void {
         <!-- 歌名行：34~36px，后跟音源 / 音质 / 试听小标签 -->
         <div class="flex items-center gap-2">
           <h1 class="truncate text-[35px] leading-[44px] text-ncmd-fg">{{ title }}</h1>
-          <span class="shrink-0 rounded-[3px] border border-ncmd-muted px-1 text-[11px] leading-[17px] text-ncmd-muted">{{ current?.source?.toUpperCase() ?? '—' }}</span>
+          <button
+            type="button"
+            class="shrink-0 rounded-[3px] border border-ncmd-muted px-1.5 text-[11px] leading-[17px] text-ncmd-muted transition-colors hover:border-ncmd-accent hover:text-ncmd-fg"
+            :data-actual-source="activeSourceId || ''"
+            data-source-switcher="true"
+            title="点击切换播放来源"
+            @click="openPanel = openPanel === 'source' ? 'none' : 'source'"
+          >{{ actualSourceDisplay }}</button>
           <span class="shrink-0 rounded-[3px] border border-ncmd-muted px-1 text-[11px] leading-[17px] text-ncmd-muted">{{ qualityLabel }}</span>
           <span
             v-if="state.isPreview"
@@ -1257,7 +1289,7 @@ function playFromQueue(i: number): void {
 
         <!-- 元信息：距副标题 11px -->
         <p class="mt-[6px] truncate text-[17px] leading-[24px] text-ncmd-muted">
-          专辑：{{ album || '未知' }}&nbsp;&nbsp;歌手：{{ singer || '未知' }}&nbsp;&nbsp;来源：{{ current?.source?.toUpperCase() ?? '—' }}
+          专辑：{{ album || '未知' }}&nbsp;&nbsp;歌手：{{ singer || '未知' }}&nbsp;&nbsp;实际来源：{{ actualSourceDisplay }}<template v-if="state.sourceSwitched && originSourceDisplay && originSourceDisplay !== actualSourceDisplay">（原 {{ originSourceDisplay }}）</template>
         </p>
         <p v-if="state.isPreview" class="mt-1 truncate text-[13px] leading-[18px] text-amber-300/90">
           {{ state.previewNote || '当前仅播放平台试听片段，完整版需对应平台会员或授权' }}
@@ -1765,23 +1797,41 @@ function playFromQueue(i: number): void {
       </form>
     </div>
 
-    <!-- 歌曲换源 -->
+    <!-- 歌曲换源（自动回退 + 手动选源 + 逐源诊断） -->
     <div
       v-if="openPanel === 'source' && current"
-      class="absolute bottom-[112px] right-[28px] z-50 w-[200px] overflow-hidden rounded-2xl border border-ncmd-elevated bg-ncmd-surface py-1 shadow-[0_12px_32px_rgba(0,0,0,.55)]"
+      class="absolute bottom-[112px] right-3 z-50 w-[300px] max-w-[calc(100vw-24px)] overflow-hidden rounded-2xl border border-ncmd-elevated bg-ncmd-surface py-1.5 shadow-[0_12px_32px_rgba(0,0,0,.55)] md:right-[28px]"
+      data-source-panel="true"
     >
-      <div class="px-4 py-1.5 text-[12px] text-ncmd-dim">换到哪个音源</div>
+      <div class="flex items-center justify-between border-b border-ncmd-elevated px-4 py-1.5 text-[12px] text-ncmd-dim">
+        <span>播放来源与换源</span>
+        <span class="text-ncmd-fg">当前: {{ actualSourceDisplay }}</span>
+      </div>
       <button
-        v-for="s in ['wy', 'kw', 'kg', 'mg']"
+        type="button"
+        class="flex min-h-11 w-full items-center justify-between gap-2 border-b border-ncmd-elevated/60 px-4 py-2 text-left text-[13px] transition-colors hover:bg-white/5 disabled:opacity-40"
+        :class="state.manualSource === null ? 'text-ncmd-accent' : 'text-ncmd-fg'"
+        :disabled="switching !== ''"
+        data-source-option="auto"
+        @click="switchSource('auto')"
+      >
+        <span class="font-medium">自动回退（推荐）</span>
+        <span class="shrink-0 text-[11px] text-ncmd-dim">{{ switching === 'auto' ? '查找中…' : (state.manualSource === null ? '已启用' : '') }}</span>
+      </button>
+      <button
+        v-for="s in SOURCE_OPTIONS"
         :key="s"
         type="button"
-        class="flex w-full items-center justify-between px-4 py-1.5 text-left text-[13px] transition-colors hover:bg-white/5 disabled:opacity-40"
-        :class="current.source === s ? 'text-ncmd-accent' : 'text-ncmd-fg'"
-        :disabled="current.source === s || switching !== ''"
+        class="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2 text-left text-[13px] transition-colors hover:bg-white/5 disabled:opacity-40"
+        :class="activeSourceId === s && state.url ? 'bg-ncmd-accent/10 text-ncmd-accent' : 'text-ncmd-fg'"
+        :disabled="switching !== ''"
+        :data-source-option="s"
         @click="switchSource(s)"
       >
-        <span>{{ SOURCE_LABELS[s] }}</span>
-        <span class="text-[11px] text-ncmd-dim">{{ current.source === s ? '当前' : (switching === s ? '查找中…' : '') }}</span>
+        <span class="shrink-0 font-medium">{{ SOURCE_LABELS[s] }}</span>
+        <span class="min-w-0 truncate text-right text-[11px] text-ncmd-dim" :title="attemptFor(s)?.reason || ''">
+          {{ attemptSummary(s) }}
+        </span>
       </button>
     </div>
 

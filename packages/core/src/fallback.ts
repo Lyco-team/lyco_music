@@ -1,69 +1,144 @@
 /**
- * 静默取流兜底（内核版）
+ * 静默取流兜底与跨源匹配（内核版）
  *
- * 目标只有一个：**让用户听到歌**，并且全程不打扰他。
- *
- * 桌面端还有一层「第三方脚本池」，那是宿主能力（要读写用户配置的脚本文件），
- * 不属于内核。这里只做两端都能做的事：
- *   1. 原音源按请求音质取流（内核内部已逐档降音质）；
- *   2. 不行就跨音源搜同一首歌 —— 网易 VIP / 没版权的曲目去酷狗酷我咪咕找正主；
- *   3. 都不行才把原始错误抛出去。
- *
- * 匹配规则必须严：宁可报错，也不要串到翻唱或同名歌。
- * 用户点的是周杰伦，播出来一个翻唱比放不出来更让人恼火。
+ * 原则：
+ * 1. 先试原音源（内部自动降档），再跨源找同录音完整版，最后才考虑平台合法试听片段；
+ * 2. 匹配规则必须严：艺人别名 + 标题归一化（NFKC/简繁/日文汉字/featuring）+ 版本修饰词 + 时长校验，
+ *    宁可报错或标注试听，也绝不拿混音/DJ/变速/翻唱/试听冒充原版；
+ * 3. 记录每一个音源的尝试与失败原因（SourceAttempt[]），便于界面透明展示实际来源与排障。
  */
 import { getSource, hasSource } from './sources/registry'
 import { intervalSeconds } from './util/duration'
-import type { MusicItem, MusicUrlInfo, Quality, SourceId } from './types'
+import { toSimplified } from './text/s2t'
+import type { MusicItem, MusicUrlInfo, Quality, SourceAttempt, SourceId } from './types'
 
-/** 归一化标题：去括号补充、去标点空格、小写 */
+/** 音源中文展示名 */
+export const SOURCE_DISPLAY_NAMES: Record<SourceId, string> = {
+  wy: '网易云',
+  kw: '酷我',
+  kg: '酷狗',
+  mg: '咪咕',
+  tx: 'QQ音乐',
+  bd: '百度',
+  xm: '虾米',
+  au: 'Audius',
+  it: 'Apple 试听',
+  local: '本地',
+}
+
+export function sourceDisplayName(id: SourceId | string | null | undefined): string {
+  if (!id) return ''
+  return SOURCE_DISPLAY_NAMES[id as SourceId] ?? String(id).toUpperCase()
+}
+
+/** 仅提供试听片段的公开官方源：自动回退时永远排在全部完整源之后 */
+export const PREVIEW_ONLY_SOURCES: ReadonlySet<SourceId> = new Set<SourceId>(['it'])
+
+/** 日文新字体/异体汉字 -> 简体中文（修复 久石譲 vs 久石让、米津玄師 vs 米津玄师 等跨区同艺人失配） */
+const KANJI_TO_SIMPLIFIED: Record<string, string> = {
+  譲: '让',
+  師: '师',
+  櫻: '樱',
+  桜: '樱',
+  夢: '梦',
+  聲: '声',
+  廣: '广',
+  國: '国',
+  體: '体',
+  學: '学',
+  戀: '恋',
+  愛: '爱',
+  點: '点',
+  聽: '听',
+  説: '说',
+  樂: '乐',
+  歌: '歌',
+  實: '实',
+  驛: '驿',
+  邊: '边',
+  澤: '泽',
+  沢: '泽',
+  濱: '滨',
+  浜: '滨',
+  島: '岛',
+  嶋: '岛',
+  繪: '绘',
+  絵: '绘',
+  龍: '龙',
+  竜: '龙',
+  氣: '气',
+  気: '气',
+  關: '关',
+  関: '关',
+  來: '来',
+  黒: '黑',
+  眞: '真',
+}
+
+/** 文本字形统一：NFKC 合并假名浊点 + 繁转简 + 日文异体汉字统一 */
+export function foldCjk(raw: string): string {
+  const nfkc = String(raw ?? '').normalize('NFKC')
+  let out = ''
+  for (const ch of toSimplified(nfkc)) {
+    out += KANJI_TO_SIMPLIFIED[ch] ?? ch
+  }
+  return out
+}
+
+/** 归一化标题：统一字形、去括号补充、去 featuring/feat./ft. 后缀、去标点空格、小写 */
 export function normTitle(s: string): string {
-  return String(s ?? '')
+  return foldCjk(s)
     .toLowerCase()
-    .replace(/[（(【[].*?[）)】\]]/g, '')
-    .replace(/[\s\-_·,，.。!！?？'"“”‘’]/g, '')
-    .replace(/feat\..*$/, '')
+    .replace(/[（(【\[].*?[）)】\]]/g, ' ')
+    .replace(/(?:^|\s)(?:feat\.?|featuring|ft\.?)\s+.*$/i, '')
+    .replace(/[\s\-_·,，.。!！?？'"“”‘’~～:：;；/\\|]/g, '')
     .replace(/(live|remix|伴奏|翻自|cover)$/i, '')
 }
 
 /** 归一化歌手：多人合作只看第一位 */
 export function normSinger(s: string): string {
-  return normTitle(String(s ?? '').split(/[/、&,，]|feat\./i)[0] ?? '')
+  return normTitle(String(s ?? '').split(/[/、&,，]|feat\.?|featuring|ft\.?/i)[0] ?? '')
 }
 
 /**
- * 提取歌手的所有有效别名（如 `Michita (ミチタ)` -> `['michita', 'ミチタ']`）。
- * 既能让带日文/英文括号别名的原唱稳定匹配，又不放宽到无关翻唱歌手。
+ * 提取歌手的所有有效别名（如 `Michita (ミチタ)` -> `['michita', 'ミチタ']`、
+ * `久石譲` -> `['久石让']`）。
  */
-function artistAliases(raw: string): string[] {
-  const first = String(raw ?? '').split(/[/、&,，]|feat\./i)[0] ?? ''
+export function artistAliases(raw: string): string[] {
+  const parts = foldCjk(raw).split(/[/、&,，]|feat\.?|featuring|ft\.?/i)
+  const first = parts[0] ?? ''
   const out = new Set<string>()
-  const primary = normTitle(first)
-  if (primary) out.add(primary)
-  for (const m of first.matchAll(/[（(【\[]([^）)】\]]+)[）)】\]]/g)) {
-    const alias = String(m[1] ?? '').toLowerCase().replace(/[\s\-_·,，.。!！?？'"“”‘’]/g, '')
-    if (alias) out.add(alias)
+  const addToken = (val: string) => {
+    const cleaned = normTitle(val)
+    if (cleaned) out.add(cleaned)
+    for (const m of val.matchAll(/[（(【\[]([^）)】\]]+)[）)】\]]/g)) {
+      const alias = String(m[1] ?? '')
+        .toLowerCase()
+        .replace(/[\s\-_·,，.。!！?？'"“”‘’]/g, '')
+      if (alias) out.add(alias)
+    }
   }
+  addToken(first)
+  // 合作曲目（如 `周杰伦 / 温岚` vs `温岚 & 周杰伦`）：收录主合作艺人以便互认
+  if (parts.length > 1 && parts[1]) addToken(parts[1])
   return [...out]
 }
 
 /**
- * 提取版本/二创修饰词，防止把 DJ 极速版 / 变速版 / 伴奏 / Live / 翻唱错配成原曲（串歌）。
- * 规则：候选曲与目标曲必须具有相同的修饰词集合（例如原曲没有 dj/speed/instrumental，
- * 则带 `DJ极速版`、`Wwk变速版`、`无伴奏版`、`降调`、`Live` 的候选直接淘汰）。
+ * 提取版本/二创修饰词，防止把 DJ 极速版 / 变速版 / 伴奏 / Live / 翻唱 / Radio Edit 错配成原曲（串歌）。
  */
 const VARIANT_RULES: Array<[string, RegExp]> = [
-  ['dj', /(?:^|[^a-z])dj(?:[^a-z]|$)|慢摇|电音版|热播版|蹦迪/i],
-  ['remix', /\bremix\b|混音|mashup|bootleg|edit/i],
-  ['speed', /极速|变速|加速|降调|升调|慢放|nightcore|sped\s*up|slowed|0\.[5-9]x|1\.[1-9]x/i],
+  ['dj', /(?:^|[^a-z])dj(?:[^a-z]|$)|慢摇|电音版|热播版|蹦迪|高燃鼓点/i],
+  ['remix', /\bremix\b|混音|mashup|bootleg|\bedit\b|radio\s*edit|dub\s*mix/i],
+  ['speed', /极速|变速|加速|降调|升调|慢放|nightcore|sped\s*up|slowed|reverb|0\.[5-9]\d*x|1\.[1-9]\d*x/i],
   ['live', /\blive\b|现场|演唱会|unplugged/i],
-  ['instrumental', /伴奏|无伴奏|纯音乐|instrumental|inst\.|karaoke|ktv|消音|钢琴版|吉他版/i],
+  ['instrumental', /伴奏|无伴奏|清唱|a\s*cappella|纯音乐|instrumental|\binst\.?\b|karaoke|ktv|消音|钢琴版|piano\s*ver|吉他版|acoustic/i],
   ['cover', /\bcover\b|翻唱|翻自|原唱/i],
   ['clip', /片段|铃声|高潮版|剪辑版|short\s*ver/i],
 ]
 
 export function extractVariantTags(name: string): Set<string> {
-  const s = String(name ?? '')
+  const s = foldCjk(name)
   const tags = new Set<string>()
   for (const [tag, re] of VARIANT_RULES) {
     if (re.test(s)) tags.add(tag)
@@ -82,7 +157,6 @@ function variantCompatible(wantName: string, candName: string, allowCoverToOrigi
 
 /**
  * 时长校验：两边都有明确时长（>=30s）时，差距超过 max(30s, 原曲 20%) 即视为不同版本/串歌。
- * 既放行平台元数据 ±20~42s 的轻微差异（如淡出/专辑版），又挡住 194s DJ 极速版或 93s 变速版匹配 302s 原曲。
  */
 function durationCompatible(wantInterval: unknown, candInterval: unknown): boolean {
   const want = intervalSeconds(wantInterval)
@@ -92,12 +166,7 @@ function durationCompatible(wantInterval: unknown, candInterval: unknown): boole
   return Math.abs(cand - want) <= limit
 }
 
-/**
- * 「晴天 (原唱 周杰伦)」这类翻唱条目里，singer 是上传者而不是原唱。
- * 用上传者去别的平台搜，往往一个结果都没有；把标题里标出的原唱取出来，
- * 既让搜索词命中正主，也让 pickBestMatch 的歌手校验对得上。
- * 没标原唱 / 翻自 / cover 的普通曲目返回 null，行为完全不变。
- */
+/** 提取翻唱标题里的原唱名（如「晴天 (原唱 周杰伦)」），普通曲目返回 null */
 export function originalSinger(item: MusicItem): string | null {
   const name = String(item.name ?? '')
   let start = -1
@@ -120,11 +189,14 @@ export function originalSinger(item: MusicItem): string | null {
   return s ? normSinger(s) : null
 }
 
-/** 串源搜索词：普通曲目去掉 (feat. ...) 噪点；翻唱条目用归一化标题 + 原唱 */
+/** 串源搜索词：去掉 (feat. ...) / featuring ... 与歌手括号别名噪点 */
 export function fallbackKeyword(item: MusicItem): string {
-  const raw = String(item.name ?? '').trim()
+  const raw = foldCjk(String(item.name ?? '')).trim()
   const original = originalSinger(item)
-  const cleaned = raw.replace(/\s*[（(]feat\.?[^）)]*[）)]/gi, '').trim()
+  const cleaned = raw
+    .replace(/\s*[（(](?:feat\.?|featuring|ft\.?)[^）)]*[）)]/gi, '')
+    .replace(/\s+(?:feat\.?|featuring|ft\.?)\s+.*$/gi, '')
+    .trim()
   const title = original ? normTitle(raw) : (cleaned || raw)
   const singer = original || normSinger(item.singer)
   return (title + ' ' + singer).trim()
@@ -142,9 +214,7 @@ function titleScore(a: string, b: string): number {
 
 /**
  * 在候选里挑最像原曲的一条。
- *
- * 门槛故意高：标题要几乎一致、歌手要能对上、版本修饰词与时长必须兼容。
- * avoid：这些音源刚被证明「给的地址放不出来」，本轮不要再选。
+ * 门槛：标题几乎一致 + 艺人别名匹配 + 版本标签一致 + 时长兼容；同专辑加分。
  */
 export function pickBestMatch(
   item: MusicItem,
@@ -155,6 +225,7 @@ export function pickBestMatch(
   const orig = originalSinger(item)
   const wantAliases = orig ? [orig] : artistAliases(item.singer)
   const wantDur = intervalSeconds(item.interval)
+  const wantAlbum = normTitle(item.albumName ?? '')
   let best: { item: MusicItem; score: number } | null = null
 
   for (const c of candidates) {
@@ -168,54 +239,75 @@ export function pickBestMatch(
     const singerOk = wantAliases.some(w =>
       candAliases.some(s => Boolean(w && s && (s.includes(w) || w.includes(s)))),
     )
-    // 标题几乎一致且歌手对得上 -> 才认为是同一首
     if (!(singerOk && t >= 0.7)) continue
-    // 时长越接近优先度越高
     const candDur = intervalSeconds(c.interval)
     const durBonus = wantDur >= 30 && candDur >= 30
       ? Math.max(0, 0.2 - Math.abs(candDur - wantDur) / Math.max(wantDur, 60) * 0.5)
       : 0
-    const score = t + 1 + durBonus
+    const candAlbum = normTitle(c.albumName ?? '')
+    const albumBonus = wantAlbum && candAlbum && (wantAlbum === candAlbum || wantAlbum.includes(candAlbum) || candAlbum.includes(wantAlbum))
+      ? 0.15
+      : 0
+    const score = t + 1 + durBonus + albumBonus
     if (!best || score > best.score) best = { item: c, score }
   }
   return best?.item ?? null
 }
 
 /**
- * 串源顺序：曲库全的排前面，用户更快听到歌。
- *
- * 订阅文档里可以下发自定义顺序（服务端可远程调整，不用发版），
- * 但内核不持有订阅客户端 —— 由宿主通过 `order` 传进来；
- * 不传就用内置顺序。
+ * 串源默认顺序：完整正版源优先（网易云/酷我/咪咕/酷狗/Audius），
+ * 公开官方试听源（Apple 试听 `it`）永远排在最后，仅当全部完整源均无可用流时才回落。
  */
-const DEFAULT_ORDER: SourceId[] = ['kg', 'kw', 'mg', 'wy']
+const DEFAULT_FULL_ORDER: SourceId[] = ['wy', 'kw', 'mg', 'kg', 'au']
+const DEFAULT_PREVIEW_ORDER: SourceId[] = ['it']
 
 function candidateSources(
   exclude: SourceId | undefined,
   avoid: ReadonlySet<SourceId>,
   order?: SourceId[],
-): SourceId[] {
+): { fullSources: SourceId[]; previewSources: SourceId[] } {
   const usable = (id: SourceId): boolean => id !== exclude && !avoid.has(id) && hasSource(id)
-  const base = order?.length ? order : DEFAULT_ORDER
-  // 补上自定义顺序里没提到、但确实注册了的音源
-  const all: SourceId[] = ['wy', 'kw', 'mg', 'kg']
-  const merged = [...base, ...all.filter(id => !base.includes(id))]
-  return merged.filter(usable)
+  const base = order?.length ? order : DEFAULT_FULL_ORDER
+  const mergedFull = [...base.filter(id => !PREVIEW_ONLY_SOURCES.has(id)), ...DEFAULT_FULL_ORDER.filter(id => !base.includes(id))]
+  const fullSources = mergedFull.filter(usable)
+  const previewSources = DEFAULT_PREVIEW_ORDER.filter(usable)
+  return { fullSources, previewSources }
 }
 
 export interface FallbackOutcome {
   info: MusicUrlInfo
   /** 实际播放的曲目（串源后与请求的不同） */
   item: MusicItem
-  /** 是否发生了串源 —— 仅供内部埋点，不展示给用户 */
+  /** 是否发生了串源 */
   switched: boolean
+  /** 本次取流所有音源的尝试与失败原因记录 */
+  attempts: SourceAttempt[]
+}
+
+/** 携带逐源诊断信息的结构化错误 */
+export class FallbackError extends Error {
+  readonly attempts: SourceAttempt[]
+  readonly causeError?: unknown
+
+  constructor(message: string, attempts: SourceAttempt[], causeError?: unknown) {
+    super(message)
+    this.name = 'FallbackError'
+    this.attempts = attempts
+    this.causeError = causeError
+  }
+}
+
+/** 把错误提炼为简短可读的单源失败原因 */
+export function summarizeSourceError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e ?? '')
+  const cleaned = raw.replace(/^\[lxmn\/[a-z]+\]\s*/i, '').trim()
+  return cleaned || '无法取流'
 }
 
 /** 这些错误说明「这个音源放不了」，值得换源；其他错误原样抛出 */
 export function isUnplayableMessage(message: string): boolean {
-  // 网络/签名问题换源也没用，别把真实故障藏起来
   if (/HTTP \d|没有 fetch|Network|Failed to fetch|timeout|ECONN|abort/i.test(message)) return false
-  return /VIP 专享|试听|无可播放|暂无|版权|下架|缺少|not found|no.*url/i.test(message)
+  return /VIP 专享|试听|无可播放|暂无|版权|下架|缺少|not found|no.*url|占位|频控|付费/i.test(message)
 }
 
 export interface ResolveOptions {
@@ -236,10 +328,7 @@ export interface ResolveOptions {
 }
 
 /**
- * 取流：原音源 -> 跨音源搜同曲。全程静默。
- *
- * 若某音源仅返回平台合法试听片段（info.isPreview === true），会先继续尝试
- * 其他音源寻找完整版；若所有授权音源均无完整版，则回落返回合法试听片段供点播并标注。
+ * 取流：原音源 -> 其他完整音源 -> 官方公开试听源（仅全部完整源无结果时）。
  */
 export async function resolveWithFallback(
   item: MusicItem,
@@ -249,6 +338,7 @@ export async function resolveWithFallback(
   const skip = opts.exclude
   const avoid = new Set<SourceId>(opts.avoid ?? [])
   const excludeReason = opts.excludeReason ?? 'trial'
+  const attempts: SourceAttempt[] = []
 
   let lastErr: unknown =
     excludeReason === 'failed'
@@ -259,34 +349,118 @@ export async function resolveWithFallback(
   if (skip !== item.source) {
     try {
       const info = await getSource(item.source).getMusicUrl(item, quality)
-      if (!info.isPreview) return { info, item, switched: false }
-      previewCandidate = { info, item, switched: false }
+      if (!info.isPreview) {
+        attempts.push({
+          source: item.source,
+          label: sourceDisplayName(item.source),
+          status: 'full',
+          matchedTitle: item.name,
+          matchedArtist: item.singer,
+          matchedDuration: String(item.interval ?? ''),
+        })
+        return { info, item, switched: false, attempts }
+      }
+      attempts.push({
+        source: item.source,
+        label: sourceDisplayName(item.source),
+        status: 'preview',
+        reason: info.previewReason || '仅提供试听片段',
+        matchedTitle: item.name,
+        matchedArtist: item.singer,
+        matchedDuration: String(item.interval ?? ''),
+      })
+      previewCandidate = { info, item, switched: false, attempts: [...attempts] }
       lastErr = new Error('[lxmn/fallback] 当前音源仅提供试听片段')
-      if (opts.allowCrossSource === false) return previewCandidate
+      if (opts.allowCrossSource === false) return { ...previewCandidate, attempts }
     } catch (e) {
       lastErr = e
       const message = e instanceof Error ? e.message : String(e)
-      if (opts.allowCrossSource === false || !isUnplayableMessage(message)) throw e
+      attempts.push({
+        source: item.source,
+        label: sourceDisplayName(item.source),
+        status: 'failed',
+        reason: summarizeSourceError(e),
+      })
+      if (opts.allowCrossSource === false || !isUnplayableMessage(message)) {
+        throw new FallbackError(message, attempts, e)
+      }
     }
+  } else {
+    attempts.push({
+      source: item.source,
+      label: sourceDisplayName(item.source),
+      status: 'skipped',
+      reason: excludeReason === 'failed' ? '已跳过失败源' : '已跳过试听源',
+    })
   }
 
   const keyword = fallbackKeyword(item)
-  const others = candidateSources(item.source, avoid, opts.order)
-  for (const id of others) {
+  const { fullSources, previewSources } = candidateSources(item.source, avoid, opts.order)
+
+  const probeSource = async (
+    id: SourceId,
+  ): Promise<{ kind: 'full' | 'preview'; outcome: FallbackOutcome } | null> => {
     const source = getSource(id)
-    if (!source.musicSearch) continue
+    if (!source.musicSearch) return null
     try {
       const found = await source.musicSearch(keyword, 1, 15)
       const match = pickBestMatch(item, found.list, avoid)
-      if (!match) continue
+      if (!match) {
+        attempts.push({
+          source: id,
+          label: sourceDisplayName(id),
+          status: 'failed',
+          reason: '未找到同录音正版匹配',
+        })
+        return null
+      }
       const info = await getSource(match.source).getMusicUrl(match, quality)
-      if (!info.isPreview) return { info, item: match, switched: true }
-      if (!previewCandidate) previewCandidate = { info, item: match, switched: true }
-    } catch {
-      // 这个音源也不行，继续下一个
+      if (!info.isPreview) {
+        attempts.push({
+          source: id,
+          label: sourceDisplayName(id),
+          status: 'full',
+          matchedTitle: match.name,
+          matchedArtist: match.singer,
+          matchedDuration: String(match.interval ?? ''),
+        })
+        return { kind: 'full', outcome: { info, item: match, switched: true, attempts } }
+      }
+      attempts.push({
+        source: id,
+        label: sourceDisplayName(id),
+        status: 'preview',
+        reason: info.previewReason || '仅提供试听片段',
+        matchedTitle: match.name,
+        matchedArtist: match.singer,
+        matchedDuration: String(match.interval ?? ''),
+      })
+      return { kind: 'preview', outcome: { info, item: match, switched: true, attempts: [...attempts] } }
+    } catch (e) {
+      attempts.push({
+        source: id,
+        label: sourceDisplayName(id),
+        status: 'failed',
+        reason: summarizeSourceError(e),
+      })
+      return null
     }
   }
-  if (previewCandidate) return previewCandidate
-  // 全都失败：抛原始错误，保留最准确的原因
-  throw lastErr
+
+  for (const id of fullSources) {
+    const res = await probeSource(id)
+    if (res?.kind === 'full') return res.outcome
+    if (res?.kind === 'preview' && !previewCandidate) previewCandidate = res.outcome
+  }
+
+  // 若已有国内平台试听片段，直接返回；否则才探测 Apple 官方试听源
+  if (previewCandidate) return { ...previewCandidate, attempts }
+
+  for (const id of previewSources) {
+    const res = await probeSource(id)
+    if (res?.kind === 'preview') return { ...res.outcome, attempts }
+  }
+
+  const msg = lastErr instanceof Error ? lastErr.message : String(lastErr)
+  throw new FallbackError(msg, attempts, lastErr)
 }
