@@ -102,6 +102,7 @@ jobs:
           retention-days: 14
 
   linux:
+    if: inputs.android_only != true
     name: Linux (AppImage)
     runs-on: ubuntu-latest
     continue-on-error: true
