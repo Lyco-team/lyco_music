@@ -343,8 +343,9 @@ jobs:
         shell: bash
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          if [ '${{ github.ref_type }}' = 'tag' ]; then
-            NAME='${{ github.ref_name }}'
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            NAME="$GITHUB_REF_NAME"
+            [[ "$NAME" == "v$VERSION" ]] || exit 1
           else
             NAME="v${VERSION}-$(date +%Y%m%d)"
           fi
@@ -374,22 +375,15 @@ jobs:
             echo "::error::没有任何构建产物（五个平台可能都失败了），拒绝发布空 Release"
             exit 1
           fi
-      # 同一天重复发布时 tag 相同（v0.1.0-YYYYMMDD），而 action-gh-release
-      # 在 tag 已存在时是**追加**资产而不是重建，上一轮的文件会残留
-      # （实测残留了旧命名的 app-release.apk / LX-Music-unsigned.ipa，
-      #   因为改名发生在 01:04 之后，旧的仍挂在同一个 release 上）。
-      # 这里先删掉同名 release，保证每次发布的结果只含本轮产物。
-      - name: Drop previous release with same tag
+      - name: Preserve existing releases and tags
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.name }}
         run: |
-          TAG='${{ steps.tag.outputs.name }}'
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "deleting existing release $TAG (same-day rerun)"
-            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-          else
-            echo "no existing release for $TAG"
+            echo "::error::Release $TAG already exists. Bump the version before publishing."
+            exit 1
           fi
 
       - name: Create release

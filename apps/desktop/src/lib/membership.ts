@@ -7,7 +7,8 @@
  * 这是响应式的薄封装：SubscriptionClient 负责协议与缓存，这里只把它接到 Vue。
  */
 import { computed, ref } from 'vue'
-import { SHOP_URL, ANNUAL_PRICE_CNY } from '@lxmn/core'
+const SHOP_URL = "https://lilyco42.top/#/shop"
+import { ANNUAL_PRICE_CNY } from '@lxmn/core'
 import type { MembershipStatus, ApplyResult } from '@lxmn/core'
 import { library } from './sync'
 import { subscription as client } from './subscription'

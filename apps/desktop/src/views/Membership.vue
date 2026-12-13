@@ -15,7 +15,7 @@ import { useMembership } from '../lib/membership'
 import { useAccount } from '../lib/auth'
 
 const { status, busy, error, applyResult, isActive, plan, sources, restore, activate, refresh, clear, openShop,
-        SHOP_URL, ANNUAL_PRICE_CNY } = useMembership()
+        SHOP_URL } = useMembership()
 
 const appliedSources = computed(() => sources.value.filter(s => s.type === 'builtin' && applyResult.value.applied.includes(s.id)))
 const link = ref('')
@@ -25,13 +25,6 @@ const account = musicWeb ? webAccount : useAccount()
  * 这时候还让用户「粘贴订阅链接」既多余又让人困惑 —— 他会以为没生效。
  */
 const autoBound = () => account.signedIn.value && isActive.value
-
-const FEATURES = [
-  '一键补全全部第三方音源',
-  '桌面端 / 移动端同一账号通用',
-  '会员期内自动续期提醒',
-  '音源失效后自动更新订阅',
-]
 
 function fmtDate(iso: string): string {
   const t = Date.parse(iso)
@@ -72,26 +65,15 @@ onMounted(() => {
       </section>
       <!-- 价格卡 -->
       <section v-else class="rounded-banner border border-ncm-divider bg-white p-7">
-        <div class="flex items-end">
-          <span class="text-[52px] font-extrabold leading-[56px] text-ncm-accent">¥{{ ANNUAL_PRICE_CNY }}</span>
-          <span class="mb-2 ml-2 text-[17px] text-ncm-faint">/ 年</span>
-        </div>
-        <p class="mt-1 text-[13px] text-ncm-faint">{{ ANNUAL_PRICE_CNY * 10 }} 积分（10 积分 = 1 元）</p>
-        <h2 class="mt-3 text-[19px] font-semibold text-ncm-fg">音乐会员 · 年卡</h2>
-
-        <ul class="mt-5 space-y-2.5">
-          <li v-for="f in FEATURES" :key="f" class="flex items-center gap-3">
-            <span class="size-1.5 shrink-0 rounded-full bg-ncm-accent" />
-            <span class="text-[15px] text-ncm-muted">{{ f }}</span>
-          </li>
-        </ul>
-
+        <h2 class="text-xl font-semibold">Lilyco 主站钱包</h2>
+        <p class="mt-4 text-ncm-muted">在主站「我的订阅」登录后，可查看余额和充值。钱包充值不会自动开通音乐会员，请勿购买代理套餐续费音乐。</p>
+        <p class="mt-3 text-ncm-muted">已有音乐年卡可继续使用。播放时会优先查找完整版本，实际可用曲目取决于平台授权。</p>
         <button
           type="button"
           class="mt-7 w-full rounded-pill bg-ncm-accent py-3.5 text-[17px] font-semibold text-white transition-opacity hover:opacity-90"
           @click="openShop"
         >
-          去商城购买
+          前往主站充值
         </button>
         <p class="mt-3 text-center text-[12px] text-ncm-fainter">{{ SHOP_URL }}</p>
       </section>

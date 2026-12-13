@@ -3,7 +3,7 @@ import { toTraditional } from "../../../packages/core/src/text/s2t";
 import { ZH, EN, KO } from "./copy";
 
 const STORAGE_KEY = "lxmn.pwa.locale";
-const VERSION = "0.2.62";
+const VERSION = "0.2.67";
 const KEY_COUNT = 224;
 
 function isLocale(value: string | null | undefined): value is Locale {

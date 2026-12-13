@@ -23,3 +23,20 @@ it('uses an enabled LX provider before giving up on a member track',async()=>{
   expect(result.info.url).toBe('https://test.invalid/full')
   expect(pool.getMusicUrl).toHaveBeenCalledOnce()
 })
+it('uses the complete single for a restricted album, rejecting covers, wrong lengths and clips', async()=>{
+  const item={...track, songmid:11}
+  const getMusicUrl=vi.fn(async (song:typeof item)=>{
+    if (song.songmid===11) throw new Error('VIP')
+    return {url:'https://test.invalid/'+song.songmid,isPreview:song.songmid===14}
+  })
+  registerSource('wy',{id:'wy',getMusicUrl,musicSearch:async()=>({list:[
+    item,{...item,songmid:12,singer:'Other'},{...item,songmid:13,interval:'01:00'},
+    {...item,songmid:14},{...item,songmid:15,albumName:'Single'},
+  ]})} as unknown as MusicSource)
+  pool.list.mockReturnValue([])
+  const result=await resolveWithFallback(item,'320k',{fullOnly:true})
+  expect(result.item.songmid).toBe(15)
+  expect(result.switched).toBe(true)
+  expect(getMusicUrl.mock.calls.map(([song])=>song.songmid)).toEqual([11,14,15])
+  expect(item.songmid).toBe(11)
+})

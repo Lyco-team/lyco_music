@@ -11,8 +11,8 @@ import { APP_VERSION } from '@lxmn/core'
 import { prefs } from './prefs'
 import { toast } from './toast'
 
-const RELEASES_API = 'https://api.github.com/repos/lilyco-42/lyco_music/releases?per_page=5'
-const RELEASES_PAGE = 'https://github.com/lilyco-42/lyco_music/releases'
+const RELEASES_API = 'https://api.github.com/repos/Lyco-team/lyco_music/releases?per_page=5'
+const RELEASES_PAGE = 'https://github.com/Lyco-team/lyco_music/releases'
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000
 
 export interface ReleaseInfo {
@@ -25,6 +25,8 @@ export interface ReleaseInfo {
   newer: boolean
 }
 
+let scheduled = false
+let notified = ''
 const checking = ref(false)
 const latest = ref<ReleaseInfo | null>(null)
 const error = ref('')
@@ -78,11 +80,11 @@ export function useUpdater() {
    * 而 check() 只关心「有没有比当前新的」。
    */
   async function fetchReleases(): Promise<ReleaseInfo[]> {
-    const res = await fetch(RELEASES_API, { headers: { accept: 'application/vnd.github+json' } })
+    const res = await fetch(RELEASES_API, { signal: AbortSignal.timeout(10000), headers: { accept: 'application/vnd.github+json' } })
     if (!res.ok) throw new Error('GitHub 返回 ' + res.status)
-    const raw = (await res.json()) as Array<{ tag_name?: string; name?: string; body?: string; html_url?: string; published_at?: string; draft?: boolean }>
+    const raw = (await res.json()) as Array<{ tag_name?: string; name?: string; body?: string; html_url?: string; published_at?: string; draft?: boolean; prerelease?: boolean }>
     return (Array.isArray(raw) ? raw : [])
-      .filter(r => !r.draft && r.tag_name)
+      .filter(r => !r.draft && !r.prerelease && r.tag_name)
       .map(r => {
         const v = versionFromTag(String(r.tag_name))
         return {
@@ -120,11 +122,20 @@ export function useUpdater() {
     }
   }
 
-  /** 启动后静默检查一次（开关在设置页） */
+  /** Long-running desktop sessions also discover new stable releases. */
   function maybeAutoCheck(): void {
-    if (!prefs.autoCheckUpdate) return
-    if (Date.now() - lastCheckedAt.value < CHECK_INTERVAL) return
-    setTimeout(() => { void check(true) }, 3000)
+    if (scheduled || location.protocol !== 'file:') return
+    scheduled = true
+    const tick = async () => {
+      if (!prefs.autoCheckUpdate || Date.now() - lastCheckedAt.value < CHECK_INTERVAL) return
+      const update = await check(true)
+      if (update?.newer && notified !== update.version && prefs.autoCheckUpdate) {
+        notified = update.version
+        toast('发现新版本 ' + update.version)
+      }
+    }
+    setTimeout(tick, 3000)
+    setInterval(tick, 15 * 60 * 1000)
   }
 
   /**

@@ -1,3 +1,5 @@
+import { useAccount } from './auth'
+import { useMembership } from './membership'
 import { ref } from 'vue'
 import { canonicalCommentTrackId, type MusicItem } from '@lxmn/core'
 import { musicWeb, webAccount } from './web-account'
@@ -7,7 +9,7 @@ type Balance = Record<Kind, number>
 interface Usage { ok: boolean; vip: boolean; resetAt: number; remaining: Balance | null; error?: string }
 export const usage = ref<Usage | null>(null)
 export const usageError = ref('')
-export const membersOnlyFull = () => musicWeb && (usage.value?.vip === true || webAccount.vip.value)
+export const membersOnlyFull = () => musicWeb ? (usage.value?.vip === true || webAccount.vip.value) : (useMembership().isActive.value || useAccount().vip.value)
 export const shop = 'https://lilyco42.top/#/shop'
 
 async function trackId(item: MusicItem) {
@@ -20,7 +22,16 @@ async function trackId(item: MusicItem) {
 }
 
 export async function access(action: Kind | 'status', item?: MusicItem, commit = false): Promise<void> {
-  if (!musicWeb) return
+  if (!musicWeb) {
+    if (typeof location === 'undefined' || location.protocol !== 'file:' || !item || item.source === 'local') return
+    const account = useAccount()
+    await account.restore()
+    if (!account.signedIn.value) {
+      location.hash = '/account'
+      throw new Error('请先登录音乐账号')
+    }
+    return
+  }
   await webAccount.restore()
   if (!webAccount.signedIn.value) {
     if (action !== 'status') location.hash = '/account'
