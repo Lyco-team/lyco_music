@@ -661,8 +661,11 @@ async function loadLyric(item: MusicItem): Promise<void> {
     }
   }
 
+  if (token !== lyricToken) return
+  if (lyric.trim()) commit(lyric, tlyric, romalrc, ylyric)
+
   // 第二层补全：有词但缺翻译/罗马音/逐字，去网易云借
-  if (lyric.trim() && (!tlyric || !romalrc || !ylyric) && target.source !== 'wy') {
+  if (lyric.trim() && (!tlyric || !romalrc || !ylyric) && target.source !== 'local' && target.source !== 'wy') {
     const wyItem = await findSameSong(target, 'wy')
     if (wyItem) {
       try {
@@ -797,14 +800,12 @@ export function usePlayer() {
     badSources.clear()
     stopPlayback()
     pendingResume = resumeAt(item)
+    // Lyrics and subtitles can be available even when stream resolution fails.
+    void loadLyric(item).catch(() => {
+      if (token === playToken) state.lyricLoading = false
+    })
     await resolveAndPlay(item, 0, { token, allowCrossSource: true, queueItem: item })
-    if (token !== playToken) return
-    if (!state.error) {
-      void loadLyric(item)
-      void loadPic(item)
-    } else {
-      state.lyricLoading = false
-    }
+    if (token === playToken && !state.error) void loadPic(item)
   }
 
   /**
