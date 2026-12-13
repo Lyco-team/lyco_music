@@ -22,7 +22,7 @@ R2_MIRROR_BASE = os.environ.get(
     'LYCO_R2_MIRROR_BASE',
     'https://lyco-music-dl.m15178682641.workers.dev/lyco_music',
 )
-REPO = 'https://github.com/lilyco-42/lyco_music'
+REPO = 'https://github.com/Lyco-team/lyco_music'
 
 # GitHub Release 资产直链：弱网 / 境外场景的**主**下载源。
 # 依据（2026-11-11 实测）：本机家宽 8MiB Range 打 GitHub 1.4MB/s、打 lain42.top 153KB/s（6.6×）；
