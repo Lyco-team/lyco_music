@@ -182,6 +182,35 @@ export async function resolveWithFallback(
   }
 
   const keyword = fallbackKeyword(item)
+  // An album and its separately released single can have different availability.
+  // Keep the original queue item and comments. Never substitute a clip or a cover.
+  if (item.source === 'wy' && skip !== 'wy' && !avoid.has('wy') && item.singer && typeof item.interval === 'string' &&
+      /^\d+:\d{2}$/.test(item.interval || '') && !/^0+:00$/.test(item.interval)) {
+    const wy = getSource('wy')
+    const fold = (text: string) => text.normalize('NFKC').trim().toLowerCase()
+    const seen = new Set([String(item.songmid ?? item.id)])
+    try {
+      const found = await wy.musicSearch?.(keyword, 1, 20)
+      const otherEditions = (found?.list ?? []).filter(track => {
+        const id = String(track.songmid ?? track.id)
+        if (track.source !== 'wy' || !/^\d+$/.test(id) || seen.has(id) ||
+            track.interval !== item.interval || fold(track.name) !== fold(item.name) ||
+            fold(track.singer) !== fold(item.singer)) return false
+        seen.add(id)
+        return true
+      }).slice(0, 2)
+      if (otherEditions.length) {
+        const result = await Promise.any(otherEditions.map(async track => {
+          const info = await wy.getMusicUrl(track, quality)
+          if (info.isPreview || !/^https?:\/\//i.test(info.url)) throw new Error('Incomplete stream')
+          return { info, item: track }
+        }))
+        attempts.push({source:'wy', label:sourceDisplayName('wy'), status:'full',
+          matchedTitle:result.item.name, matchedArtist:result.item.singer})
+        return { ...result, switched:true, attempts }
+      }
+    } catch { /* Continue with the other providers. */ }
+  }
   const { fullSources, previewSources } = await candidateSources(item.source, avoid)
 
   const probeSource = async (

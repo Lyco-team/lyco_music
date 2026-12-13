@@ -1082,6 +1082,11 @@ const switching = ref('')
 const activeSourceId = computed<SourceId | null>(() => state.actualSource ?? state.playingItem?.source ?? current.value?.source ?? null)
 const actualSourceDisplay = computed(() => {
   const id = activeSourceId.value
+  const actual = state.playingItem
+  if (id === 'wy' && actual && current.value?.source === id &&
+      String(actual.songmid ?? actual.id) !== String(current.value.songmid ?? current.value.id)) {
+    return sourceDisplayName(id) + ' · ' + (actual.albumName || actual.name)
+  }
   return id ? (SOURCE_LABELS[id] ?? sourceDisplayName(id)) : '—'
 })
 const originSourceDisplay = computed(() => {
