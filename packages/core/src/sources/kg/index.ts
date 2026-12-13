@@ -23,6 +23,8 @@
 import type { MusicSource, MusicItem, LyricInfo, PicInfo, MusicUrlInfo, Quality, SearchResult } from '../../types'
 import { registerSource, setSupportQuality } from '../registry'
 import { getPlatform } from '../../registry'
+import { extractVariantTags } from '../../fallback'
+import { intervalSeconds } from '../../util/duration'
 import { formatSinger, formatPlayTime, sizeFormate, decodeName } from './util'
 
 const SEARCH_URL = 'https://songsearch.kugou.com/song_search_v2'
@@ -98,20 +100,29 @@ function picFromTemplate(tpl: unknown, size = 480): string {
  * 取流。免费端点只给 128k，见文件头说明。
  * 优先用条目里记录的 hash（它是 128k 的），没有再从 qualitys 里翻。
  */
-/** 问 playInfo 要一个地址；拿不到就返回 null（不抛错，便于逐条尝试） */
-async function tryPlayInfo(hash: string): Promise<{ url: string; type: string; size?: number } | null> {
+type PlayInfoOutcome =
+  | { kind: 'ok'; url: string; type: string; size?: number }
+  | { kind: 'rate_limited'; error: string }
+  | { kind: 'empty' }
+
+/** 问 playInfo 要一个地址；命中频控立刻上抛信号，避免继续连打放大限流 */
+async function tryPlayInfo(hash: string): Promise<PlayInfoOutcome> {
   const { http } = getPlatform()
   const res = await http.request({ url: `${PLAY_URL}?cmd=playInfo&hash=${hash.toUpperCase()}`, method: 'GET' })
-  if (res.statusCode !== 200) return null
+  if (res.statusCode !== 200) return { kind: 'empty' }
   const parsed = JSON.parse(res.body) as {
     url?: string
     error?: string
+    errcode?: number
     status?: number
     extName?: string
     fileSize?: number
   }
-  if (!parsed.url) return null
-  return { url: parsed.url, type: parsed.extName || 'mp3', size: parsed.fileSize }
+  if (parsed.errcode === 1002 || /频繁|too many|rate/i.test(String(parsed.error ?? ''))) {
+    return { kind: 'rate_limited', error: parsed.error || '请求过于频繁' }
+  }
+  if (!parsed.url) return { kind: 'empty' }
+  return { kind: 'ok', url: parsed.url, type: parsed.extName || 'mp3', size: parsed.fileSize }
 }
 
 /**
@@ -137,7 +148,10 @@ async function getMusicUrl(songInfo: MusicItem, quality: Quality): Promise<Music
 
   for (const h of hashes) {
     const got = await tryPlayInfo(h)
-    if (got) return { url: got.url, quality, type: got.type, size: got.size }
+    if (got.kind === 'ok') return { url: got.url, quality, type: got.type, size: got.size }
+    if (got.kind === 'rate_limited') {
+      throw new Error(`[lxmn/kg] 酷狗接口频控（${got.error}），暂无可播放地址`)
+    }
   }
 
   // 主 hash 都失败：去搜索里找同一首歌的免费版本
@@ -145,7 +159,10 @@ async function getMusicUrl(songInfo: MusicItem, quality: Quality): Promise<Music
   for (const h of alts) {
     if (hashes.includes(h)) continue
     const got = await tryPlayInfo(h)
-    if (got) return { url: got.url, quality, type: got.type, size: got.size }
+    if (got.kind === 'ok') return { url: got.url, quality, type: got.type, size: got.size }
+    if (got.kind === 'rate_limited') {
+      throw new Error(`[lxmn/kg] 酷狗接口频控（${got.error}），暂无可播放地址`)
+    }
   }
 
   throw new Error('[lxmn/kg] 该歌曲暂无可播放地址（版权受限或需要付费）')
@@ -186,11 +203,19 @@ async function findFreeVersions(songInfo: MusicItem): Promise<string[]> {
     const parsed = JSON.parse(res.body) as { data?: { lists?: unknown[] } }
 
     const out: string[] = []
+    const wantTags = extractVariantTags(songInfo.name)
+    const wantDur = intervalSeconds(songInfo.interval)
     for (const raw of parsed.data?.lists ?? []) {
       const info = raw as Record<string, unknown>
       // 字段名是 Privilege / PayType（不是 Priv / Pay）—— 实测确认
       if (Number(info.Privilege ?? 0) !== 0 || Number(info.PayType ?? 0) !== 0) continue
+      const candName = `${decodeName(info.SongName)} ${decodeName(info.Suffix)}`.trim()
       if (normTitle(info.SongName) !== wantTitle && normTitle(info.OriSongName) !== wantTitle) continue
+      // 版本标签与时长校验，防止把原曲换成 DJ/变速/无伴奏版（串歌）
+      const candTags = extractVariantTags(candName)
+      if (candTags.size !== wantTags.size || [...wantTags].some(t => !candTags.has(t))) continue
+      const candDur = Number(info.Duration ?? 0)
+      if (wantDur >= 30 && candDur >= 30 && Math.abs(candDur - wantDur) > Math.max(30, wantDur * 0.2)) continue
       const singer = normTitle(String(info.SingerName ?? '').split(/[\/、&,，]/)[0])
       if (!singer.includes(wantSinger) && !wantSinger.includes(singer)) continue
       const h = String(info.FileHash ?? '').toUpperCase()

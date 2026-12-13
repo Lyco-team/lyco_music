@@ -849,6 +849,9 @@ const ZH_CN: Dict = {
   "Win11 本身就会给无边框窗口加圆角，这个开关主要对 Win10 / Linux 有用。": "Win11 本身就会给无边框窗口加圆角，这个开关主要对 Win10 / Linux 有用。",
   "安装包未签名，所以不做静默自动更新：检查到新版本后由你决定什么时候装。": "安装包未签名，所以不做静默自动更新：检查到新版本后由你决定什么时候装。",
   "set.dislikePlaceholder": "例如：\n晴天@周杰伦\n@某位不想再听到的歌手",
+  "试听": "试听",
+  "试听片段": "试听片段",
+  "当前仅播放平台试听片段，完整版需对应平台会员或授权": "当前仅播放平台试听片段，完整版需对应平台会员或授权",
 }
 
 const EN_US: Dict = {
@@ -1682,6 +1685,9 @@ const EN_US: Dict = {
   "Win11 本身就会给无边框窗口加圆角，这个开关主要对 Win10 / Linux 有用。": "Windows 11 already rounds borderless windows on its own, so this toggle is mainly useful on Windows 10 / Linux.",
   "安装包未签名，所以不做静默自动更新：检查到新版本后由你决定什么时候装。": "The installer is unsigned, so there is no silent auto-update: after a new version is found, you decide when to install it.",
   "set.dislikePlaceholder": "Example:\nSunny Day@Jay Chou\n@An artist you want to mute",
+  "试听": "Preview",
+  "试听片段": "Preview clip",
+  "当前仅播放平台试听片段，完整版需对应平台会员或授权": "Playing platform preview clip; full track requires platform membership or license",
 }
 
 const KO_KR: Dict = {
@@ -2515,6 +2521,9 @@ const KO_KR: Dict = {
   "Win11 本身就会给无边框窗口加圆角，这个开关主要对 Win10 / Linux 有用。": "Win11은 자체적으로 테두리 없는 창에 둥근 모서리를 적용하므로 이 옵션은 주로 Win10 / Linux에서 유용합니다.",
   "安装包未签名，所以不做静默自动更新：检查到新版本后由你决定什么时候装。": "설치 프로그램에 서명이 없어 조용한 자동 업데이트를 하지 않습니다. 새 버전을 확인한 뒤 설치 시점은 직접 결정하세요.",
   "set.dislikePlaceholder": "예:\n맑은 날@저우제룬\n@듣고 싶지 않은 아티스트",
+  "试听": "미리듣기",
+  "试听片段": "미리듣기 구간",
+  "当前仅播放平台试听片段，完整版需对应平台会员或授权": "플랫폼 미리듣기 구간을 재생 중입니다. 전체 곡은 해당 플랫폼 멤버십 또는 권한이 필요합니다",
 }
 
 

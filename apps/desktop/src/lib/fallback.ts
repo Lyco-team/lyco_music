@@ -93,6 +93,12 @@ export async function resolveWithFallback(
     allowCrossSource?: boolean
     exclude?: SourceId
     /**
+     * 跳过原源的原因：
+     * - 'trial'（默认，保持兼容）：原源仅提供试听片段；
+     * - 'failed'：原源返回占位音频/版权受限/加载失败，不伪造成「试听片段」。
+     */
+    excludeReason?: 'trial' | 'failed'
+    /**
      * avoid：这些音源本轮不要再选。
      *
      * 和 exclude 的区别是「只跳过串源候选，不跳过原源自己」：
@@ -104,6 +110,7 @@ export async function resolveWithFallback(
 ): Promise<FallbackOutcome> {
   const skip = opts.exclude
   const avoid = new Set<SourceId>(opts.avoid ?? [])
+  const excludeReason = opts.excludeReason ?? 'trial'
 
   // 本地文件没有「换个源」可言：放不出来只可能是文件被删了、格式不支持，
   // 或者自定义协议没注册。这时候跨源去搜一首同名的在线歌，用户会以为
@@ -113,13 +120,19 @@ export async function resolveWithFallback(
     return { info, item, switched: false }
   }
 
-  // exclude 表示「这个源刚给了试听片段」：显式跳过原源与它的脚本池，
-  // 不再依赖抛出的错误文案恰好包含「试听」二字。
-  let lastErr: unknown = new Error("[lxmn/fallback] 跳过仅提供试听片段的音源")
+  let lastErr: unknown =
+    excludeReason === 'failed'
+      ? new Error('[lxmn/fallback] 该歌曲在当前音源不可播放，其他音源也未找到可播版本')
+      : new Error('[lxmn/fallback] 跳过仅提供试听片段的音源')
+  let previewCandidate: FallbackOutcome | null = null
+
   if (skip !== item.source) {
     try {
       const info = await getSource(item.source).getMusicUrl(item, quality)
-      return { info, item, switched: false }
+      if (!info.isPreview) return { info, item, switched: false }
+      previewCandidate = { info, item, switched: false }
+      lastErr = new Error('[lxmn/fallback] 当前音源仅提供试听片段')
+      if (opts.allowCrossSource === false) return previewCandidate
     } catch (e) {
       lastErr = e
       const message = e instanceof Error ? e.message : String(e)
@@ -149,11 +162,13 @@ export async function resolveWithFallback(
       const match = pickBestMatch(item, found.list, avoid)
       if (!match) continue
       const info = await getSource(match.source).getMusicUrl(match, quality)
-      return { info, item: match, switched: true }
+      if (!info.isPreview) return { info, item: match, switched: true }
+      if (!previewCandidate) previewCandidate = { info, item: match, switched: true }
     } catch {
       // 这个音源也不行，继续下一个
     }
   }
+  if (previewCandidate) return previewCandidate
   // 全都失败：抛原始错误，保留最准确的原因
   throw lastErr
 }

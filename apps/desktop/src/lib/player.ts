@@ -65,6 +65,10 @@ export interface PlayerState {
   volumeBeforeMute: number
   /** 本曲是否已经因为「只给试听」重取过，避免来回换源 */
   trialRetried: boolean
+  /** 当前播放的是否为平台合法试听片段（可点播，需在界面明确标注） */
+  isPreview: boolean
+  /** 试听片段说明（非阻断提示） */
+  previewNote: string
   /** 播放速度（0.5–2.0）。播客/有声书用，音乐一般 1.0 */
   rate: number
 }
@@ -106,6 +110,8 @@ const state = reactive<PlayerState>({
   lyricOpen: false,
   volumeBeforeMute: 0.7,
   trialRetried: false,
+  isPreview: false,
+  previewNote: '',
   rate: readRate(),
 })
 
@@ -340,16 +346,21 @@ async function resolveAndPlay(item: MusicItem, from = 0): Promise<void> {
   state.loading = true
   state.error = ''
   state.url = ''
+  state.isPreview = false
+  state.previewNote = ''
   let lastErr: unknown = null
 
   for (let attempt = from; attempt <= MAX_STREAM_RETRY; attempt++) {
     streamAttempt = attempt
+    let deliveredToAudio = false
     try {
-      // 第 2 级才排除原源：前两级留着它，是因为「重新签一次名」经常就好了
+      // 第 2 级才排除原源，且显式标明 excludeReason='failed'，绝不伪造成「只拿到试听片段」
       const exclude = attempt >= MAX_STREAM_RETRY ? item.source : undefined
-      // 取流失败时静默换音源：网易标 VIP 的歌，酷我/酷狗/咪咕常常能放。
-      // 故意**不提示**用户 —— 用户要的是「能听」，不是「我们换了哪个接口」。
-      const outcome = await resolveWithFallback(item, state.quality, { exclude, avoid: [...badSources] })
+      const outcome = await resolveWithFallback(item, state.quality, {
+        exclude,
+        excludeReason: exclude ? 'failed' : undefined,
+        avoid: [...badSources],
+      })
       const info = outcome.info
       state.url = info.url
       // 实际拿到的音质可能与请求的不同（降档了），如实回填
@@ -359,8 +370,18 @@ async function resolveAndPlay(item: MusicItem, from = 0): Promise<void> {
       const played = outcome.switched ? outcome.item : item
       state.playingItem = played
       if (!state.picUrl && played.picUrl) state.picUrl = played.picUrl
+      deliveredToAudio = true
       if (playUrl) await playUrl(info.url)
       state.playing = true
+      if (info.isPreview) {
+        // 平台明确返回合法试听片段且已遍历其他源无完整版：允许点播并明确标注
+        state.isPreview = true
+        state.previewNote = info.previewReason || '当前仅播放平台试听片段，完整版需对应平台会员或授权'
+        state.trialRetried = true
+      } else {
+        state.isPreview = false
+        state.previewNote = ''
+      }
       streamAttempt = 0
       // 播放记录：只有真的拿到流才记，避免把取流失败的歌也算进「最近播放」。
       // 失败不影响播放本身。
@@ -370,9 +391,15 @@ async function resolveAndPlay(item: MusicItem, from = 0): Promise<void> {
     } catch (e) {
       lastErr = e
       state.url = ''
-      // 地址已经设给 <audio> 才失败 -> 这个源给的地址是坏的，后面别再用
-      if (state.playingItem) badSources.add(state.playingItem.source)
-      if (!isRetriablePlayError(e)) break
+      state.isPreview = false
+      state.previewNote = ''
+      // 只有真正把地址交给 <audio> 后播放失败才记入 badSources 并进入重试阶梯；
+      // 取流阶段 resolveWithFallback 已经尝试过原源、脚本池及全部候选平台，
+      // 再重复整轮搜索 3 次只会徒增 20 秒卡顿并触发酷狗频控。
+      if (deliveredToAudio && state.playingItem) {
+        badSources.add(state.playingItem.source)
+      }
+      if (!deliveredToAudio || !isRetriablePlayError(e)) break
       // 换源要重搜，稍微等一下，别把几个音源的接口一起打爆
       if (attempt < MAX_STREAM_RETRY) await new Promise(r => setTimeout(r, 260))
     }
@@ -425,24 +452,58 @@ function looksLikeTrialClip(duration: number): boolean {
   return isTrialClip(duration, expected)
 }
 
-/** 发现试听片段后，排除这个源，换别的源重取一次 */
+/**
+ * 发现试听片段后，先排除当前源尝试换取同曲完整版；
+ * 若其他授权源均无完整版，**不中断合法试听播放**，而是保留试听并明确标注「试听」。
+ */
 async function retryAfterTrialClip(): Promise<void> {
   if (state.trialRetried) return
   const item = state.playingItem ?? current.value
   if (!item) return
   state.trialRetried = true
+  const previewSnapshot = {
+    url: state.url,
+    quality: state.quality,
+    playingItem: item,
+    picUrl: state.picUrl,
+  }
   try {
-    const outcome = await resolveWithFallback(item, state.quality, { exclude: item.source })
+    const outcome = await resolveWithFallback(item, state.quality, {
+      exclude: item.source,
+      excludeReason: 'trial',
+      avoid: [...badSources],
+    })
+    if (outcome.info.isPreview) {
+      // 其他源也只有试听：保留当前正在播放的合法试听并明确标注
+      state.isPreview = true
+      state.previewNote = '当前仅播放平台试听片段，完整版需对应平台会员或授权'
+      state.error = ''
+      return
+    }
     state.url = outcome.info.url
     state.quality = outcome.info.quality
     state.playingItem = outcome.switched ? outcome.item : item
     if (state.playingItem.picUrl) state.picUrl = state.playingItem.picUrl
     if (playUrl) await playUrl(outcome.info.url)
     state.playing = true
+    state.isPreview = false
+    state.previewNote = ''
     state.error = ''
   } catch {
-    state.error = TRIAL_EXHAUSTED_MESSAGE
-    state.playing = false
+    // 无完整版但当前已有合法试听流：保留可点播并明确标注，不强制停播
+    if (previewSnapshot.url) {
+      state.url = previewSnapshot.url
+      state.quality = previewSnapshot.quality
+      state.playingItem = previewSnapshot.playingItem
+      state.picUrl = previewSnapshot.picUrl
+      state.isPreview = true
+      state.previewNote = '当前仅播放平台试听片段，完整版需对应平台会员或授权'
+      state.error = ''
+      state.playing = true
+    } else {
+      state.error = TRIAL_EXHAUSTED_MESSAGE
+      state.playing = false
+    }
   }
 }
 
@@ -648,6 +709,8 @@ export function usePlayer() {
     state.currentTime = 0
     state.duration = 0
     state.trialRetried = false
+    state.isPreview = false
+    state.previewNote = ''
     streamAttempt = 0
     badSources.clear()
     // 先把上一首停掉再取流。
