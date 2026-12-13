@@ -1,0 +1,46 @@
+name: Repair installer mirror
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Restore missing installers from the published release
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          R2_UPLOAD_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+          ENDPOINT: ${{ secrets.R2_MIRROR_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -n "$R2_UPLOAD_TOKEN"
+          ep="${ENDPOINT:-https://lyco-music-dl.m15178682641.workers.dev}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease > release.json
+          jq -e '(.isDraft or .isPrerelease | not) and (.assets | length > 0)' release.json
+          jq -r '.assets[] | [.name,.size] | @tsv' release.json > assets.tsv
+          while read -r name size; do
+            [[ "$name" =~ ^Lyco\.Music-[a-zA-Z0-9._-]+\.(exe|msi|dmg|apk|ipa|AppImage)$ ]] || continue
+            key="lyco_music/$TAG/$name"
+            status=$(curl -sS -I -o /dev/null -w '%{http_code}' --max-time 25 "$ep/$key")
+            if [[ "$status" == 404 ]]; then
+              src="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+              body=$(jq -nc --arg key "$key" --arg src "$src" '{key:$key,src:$src}')
+              curl -fsS --max-time 600 -H "Authorization: Bearer $R2_UPLOAD_TOKEN" \
+                -H 'Content-Type: application/json' --data "$body" "$ep/__mirror" | jq -e '.ok == true'
+            fi
+            curl -fsSI --max-time 25 "$ep/$key" | tr -d '\r' | grep -Eix "content-length: $size"
+            echo "Verified $name"
+          done < assets.tsv
