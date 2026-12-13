@@ -41,7 +41,15 @@ const items = computed<MenuItem[]>(() =>
     hint: HINTS[q] ?? '',
   })))
 
-const current = computed(() => LABELS[player.state.quality] ?? player.state.quality)
+const current = computed(() => {
+  const s = player.state
+  const q = s.url ? s.quality : s.preferredQuality
+  return LABELS[q] ?? q
+})
+const detail = computed(() => [
+  '首选 ' + LABELS[player.state.preferredQuality],
+  player.state.url && (player.state.streamFormat || current.value),
+].filter(Boolean).join(' · '))
 
 async function select(value: string): Promise<void> {
   await player.setQuality(value as Quality)
@@ -51,7 +59,7 @@ async function select(value: string): Promise<void> {
 <template>
   <Menu
     :items="items"
-    :model-value="player.state.quality"
+    :model-value="player.state.preferredQuality"
     :tone="tone"
     align="right"
     width="200px"
@@ -64,7 +72,8 @@ async function select(value: string): Promise<void> {
         :class="tone === 'dark'
           ? 'text-ncmd-muted hover:bg-white/10 hover:text-ncmd-fg'
           : 'text-ncm-faint hover:bg-black/5 hover:text-ncm-fg'"
-        :aria-label="'音质：' + current"
+        :aria-label="detail"
+        :title="detail"
         aria-haspopup="menu"
         :aria-expanded="open"
         @click="toggle"

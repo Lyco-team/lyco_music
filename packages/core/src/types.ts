@@ -67,6 +67,8 @@ export interface LyricInfo {
 }
 
 export interface MusicUrlInfo {
+  /** Bitrate reported by the provider, in bits per second. */
+  bitrate?: number
   url: string
   quality: Quality
   type?: string

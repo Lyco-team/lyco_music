@@ -81,6 +81,22 @@ interface WyUrlItem {
   freeTrialPrivilege?: { resConsumable?: boolean; userConsumable?: boolean }
 }
 
+// The provider can silently return MP3 even for a successful lossless request.
+function deliveredQuality(track: WyUrlItem, requested: Quality): Quality {
+  const type = track.type?.toLowerCase()
+  if (type === 'mp3' || type === 'aac') {
+    if (track.br && track.br > 0) return track.br >= 256000 ? '320k' : '128k'
+    return track.level === 'exhigh' || (!track.level && requested === '320k') ? '320k' : '128k'
+  }
+  if (track.level === 'hires') return 'hires'
+  if (track.level === 'jymaster') return 'master'
+  if (track.level === 'jyeffect') return 'atmos'
+  if (type === 'flac' || track.level === 'lossless') return 'flac'
+  if (track.level === 'standard') return '128k'
+  if (track.level === 'exhigh') return '320k'
+  return requested
+}
+
 /**
  * 按音质从高到低依次尝试。
  *
@@ -129,7 +145,7 @@ const defaultGetMusicUrl: MusicUrlProvider = async (songInfo, quality) => {
       const trial = item.freeTrialInfo
       const isTrial = Boolean(trial && typeof trial === 'object')
       if (!isTrial) {
-        return { url: item.url, quality: q, type: item.type ?? '', size: item.size }
+        return { url: item.url, quality: deliveredQuality(item, q), bitrate: item.br, type: item.type ?? '', size: item.size }
       }
       if (!previewMatch) {
         const start = Number(trial?.start ?? 0)
@@ -137,7 +153,8 @@ const defaultGetMusicUrl: MusicUrlProvider = async (songInfo, quality) => {
         const previewDuration = end > start ? Math.round(end - start) : item.time ? Math.round(item.time / 1000) : undefined
         previewMatch = {
           url: item.url,
-          quality: q,
+          quality: deliveredQuality(item, q),
+          bitrate: item.br,
           type: item.type ?? '',
           size: item.size,
           isPreview: true,

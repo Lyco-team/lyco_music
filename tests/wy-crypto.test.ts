@@ -182,6 +182,14 @@ describe('wy source drives the shared kernel end-to-end', () => {
    * 降档回退：高音质被锁、低音质仍可播时应当自动降档，而不是直接失败。
    * 实测存在这种曲目（同一首歌 standard 有 url、lossless 为 null）。
    */
+  it('reports the delivered bitrate when a lossless request returns MP3', async () => {
+    setPlatform(fakeHttp(() => ({ data: [{ url: 'https://cdn.example/x', type: 'mp3', br: 320000, level: 'exhigh' }] })))
+    installWySource()
+    setMusicUrlProvider(null)
+    const info = await getSource('wy').getMusicUrl({id:1,name:'n',singer:'s',source:'wy',songmid:1}, 'flac')
+    expect(info).toMatchObject({quality:'320k',type:'mp3',bitrate:320000})
+  })
+
   it('falls back to a lower quality when the requested one is not playable', async () => {
     const levels: string[] = []
     let call = 0
