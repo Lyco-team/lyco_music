@@ -1,0 +1,68 @@
+export const tones = [
+  'dusk',
+  'tide',
+  'rose',
+  'aurora',
+  'violet',
+  'amber',
+] as const
+const keywords = [
+  'Sunset jazz',
+  'Ocean waves',
+  'Acoustic morning',
+  'Ambient',
+  'Nocturne',
+  'Vintage soul',
+]
+export const irisCopy = {
+  'zh-CN': {
+    names: ['暮色', '潮汐', '朝霞', '极光', '紫藤', '琥珀'],
+    themes: '星夜配色',
+    search: '探索',
+    play: '播放',
+    pause: '暂停',
+    next: '下一首',
+    queries: [
+      '黄昏爵士',
+      '海浪白噪音',
+      '清晨民谣',
+      '氛围音乐',
+      '钢琴夜曲',
+      '复古灵魂乐',
+    ],
+  },
+  'zh-TW': {
+    names: ['暮色', '潮汐', '朝霞', '極光', '紫藤', '琥珀'],
+    themes: '星夜配色',
+    search: '探索',
+    play: '播放',
+    pause: '暫停',
+    next: '下一首',
+    queries: [
+      '黃昏爵士',
+      '海浪白噪音',
+      '清晨民謠',
+      '氛圍音樂',
+      '鋼琴夜曲',
+      '復古靈魂樂',
+    ],
+  },
+  'en-US': {
+    names: ['Dusk', 'Tide', 'Dawn', 'Aurora', 'Wisteria', 'Amber'],
+    themes: 'Night sky palette',
+    search: 'Explore',
+    play: 'Play',
+    pause: 'Pause',
+    next: 'Next track',
+    queries: keywords,
+  },
+  'ko-KR': {
+    names: ['황혼', '밀물', '새벽', '오로라', '등꽃', '호박빛'],
+    themes: '밤하늘 색상',
+    search: '탐색',
+    play: '재생',
+    pause: '일시 정지',
+    next: '다음 곡',
+    queries: keywords,
+  },
+}

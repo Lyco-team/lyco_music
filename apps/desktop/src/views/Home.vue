@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import IrisMusic from '@/components/IrisMusic.vue'
+import { musicWeb } from '@/lib/web-account'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { coverFor } from '@/lib/covers'
@@ -84,6 +86,7 @@ function openPlaylist(title: string): void {
 
 <template>
   <div class="pt-4">
+    <IrisMusic v-if="musicWeb" />
     <!-- ============ 顶部精选频道：7 张，207x266 ============ -->
     <section class="relative">
       <div class="flex gap-5">
