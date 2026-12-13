@@ -50,7 +50,7 @@ const MIRROR_BANNER =
 const ALLOWED_SRC = [
   'https://lain42.top/downloads/',
   'https://lain42.top/assets/',
-  'https://github.com/lilyco-42/lyco_music/releases/download/',
+  'https://github.com/Lyco-team/lyco_music/releases/download/',
 ];
 const ALLOWED_KEY_PREFIX = ['lyco_music/', 'downloads/', 'assets/'];
 
