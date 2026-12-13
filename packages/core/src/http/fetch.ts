@@ -34,6 +34,7 @@ export interface FetchInitLike {
   headers?: Record<string, string>
   body?: string
   signal?: unknown
+  credentials?: 'omit' | 'same-origin' | 'include'
 }
 
 export interface FetchResponseLike {
@@ -72,12 +73,14 @@ export function createFetchHttp(options: FetchHttpOptions = {}): HttpAdapter {
           body = typeof o.body === 'string' ? o.body : utf8Decode(o.body)
         }
 
-        const res = await doFetch(o.url, {
+        const init: FetchInitLike = {
           method: o.method ?? 'GET',
           headers,
           body,
           signal: controller?.signal ?? undefined,
-        })
+        }
+        if (o.credentials) init.credentials = o.credentials
+        const res = await doFetch(o.url, init)
 
         const buf = new Uint8Array(await res.arrayBuffer())
         const resHeaders: Record<string, string> = {}

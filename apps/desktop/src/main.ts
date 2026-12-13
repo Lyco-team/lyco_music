@@ -3,6 +3,7 @@ import App from './App.vue'
 import router from './router'
 import { ensureDesktopPlatform } from './lib/platform'
 import { useMembership, startMembershipAutoRefresh } from './lib/membership'
+import { startLxRepoAutoSync } from './lib/lx-repo-sync'
 import { musicWeb, webAccount } from './lib/web-account'
 import { library } from './lib/sync'
 import { initTheme } from './lib/theme'
@@ -16,6 +17,7 @@ import './styles/main.css'
 
 // 安装平台适配器 + 注册内核里已移植的音源（幂等）
 ensureDesktopPlatform()
+startLxRepoAutoSync()
 
 /**
  * 启动即恢复会员与音源池。

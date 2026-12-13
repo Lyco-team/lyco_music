@@ -25,6 +25,8 @@ export interface PoolEntry {
   name: string
   /** 脚本源码 */
   code: string
+  /** 审核固定的 SHA-256 摘要；存在时加载前强制校验 */
+  expectedSha256?: string
   /** 服务端给的顺序，越小越先试 */
   order?: number
   /** 服务端可远程禁用 */
@@ -65,15 +67,19 @@ export class SourcePool {
     for (const e of entries) {
       keep.add(e.id)
       const existing = this.states.get(e.id)
-      if (existing && existing.entry.code === e.code) {
-        // 脚本没变，只更新顺序与开关
+      if (
+        existing &&
+        existing.entry.code === e.code &&
+        existing.entry.expectedSha256 === e.expectedSha256
+      ) {
+        // 脚本与固定哈希都没变，只更新顺序与开关
         existing.entry.order = e.order
         existing.entry.enabled = e.enabled
       } else {
-        // 新脚本或版本变了：旧实例作废
+        // 新脚本或版本/固定哈希变了：旧实例作废
         this.states.set(e.id, {
           entry: e,
-          script: new LxScript(e.id, e.code),
+          script: new LxScript(e.id, e.code, { expectedSha256: e.expectedSha256 }),
           ok: existing?.ok ?? 0,
           fail: existing?.fail ?? 0,
           streak: 0,
