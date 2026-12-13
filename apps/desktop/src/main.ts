@@ -17,6 +17,7 @@ import './styles/main.css'
 
 // 安装平台适配器 + 注册内核里已移植的音源（幂等）
 ensureDesktopPlatform()
+startLxRepoAutoSync()
 
 /**
  * 启动即恢复会员与音源池。
@@ -32,12 +33,10 @@ if (musicWeb) {
   void webAccount.restore().finally(() => {
     void useMembership().restore()
     startMembershipAutoRefresh()
-    startLxRepoAutoSync()
   })
 } else {
   void useMembership().restore()
   startMembershipAutoRefresh()
-  startLxRepoAutoSync()
 }
 
 /**

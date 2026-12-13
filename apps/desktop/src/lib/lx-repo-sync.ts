@@ -6,7 +6,7 @@
  *   - 离线 / 失败时完整保留上次可用快照；
  *   - 尊重用户删除（tombstone）与用户自有源（独立命名空间，永不覆盖）；
  *   - 自动收录目录，但绝不执行未审核脚本；仅在通过静态合规审核且校验固定
- *     SHA-256 哈希后才写入已审核代码缓存并交给 SourcePool 在隔离沙箱中执行。
+ *     SHA-256 哈希后才写入已审核代码缓存并交给 SourcePool 执行。
  */
 
 import { computed, ref } from 'vue'
@@ -32,6 +32,10 @@ import {
 } from '@lxmn/core'
 import { loadUserSources } from './user-sources'
 import { musicWeb } from './web-account'
+
+// Static analysis alone is not a trust boundary. Review each exact revision before adding it.
+const reviewedHashes = new Map<string, string>()
+const reviewed = (slug: string, sha: string) => !!sha && reviewedHashes.get(slug) === sha
 
 const SNAPSHOT_KEY = 'lxmn.lxrepo.pdone.v1'
 const PINNED_CODE_KEY = 'lxmn.lxrepo.pinnedCode.v1'
@@ -120,7 +124,10 @@ export function loadLxRepoSnapshot(): LxRepoSyncSnapshot {
 /** 仅向 SourcePool 提供已通过合规审核、固定 SHA-256 哈希严格匹配且已启用的脚本 */
 export function approvedCatalogPoolEntries(): PoolEntry[] {
   loadLxRepoSnapshot()
-  return selectRunnableCatalogEntries(snapshot.value, pinnedCode.value)
+  return selectRunnableCatalogEntries({
+    ...snapshot.value,
+    entries: snapshot.value.entries.filter(e => reviewed(e.slug, e.sha256)),
+  }, pinnedCode.value)
 }
 
 function pruneStalePinnedCode(snap: LxRepoSyncSnapshot): void {
@@ -164,7 +171,21 @@ export async function syncLxRepoCatalog(opts: { force?: boolean } = {}): Promise
         catalogEndpoint: resolveCatalogEndpoint(),
         target: PDONE_REPO_TARGET,
       })
-      const merged = reconcileCatalogSnapshot(prev, remote, Date.now())
+      // Account for changes made while the request was in flight.
+      const current = snapshot.value
+      if (remote.stale && (current.entries.length || current.deletedIds.length)) {
+        throw new Error('LX catalog offline')
+      }
+      for (const item of remote.items) {
+        item.eligibleForExecution &&= reviewed(item.slug, item.sha256)
+      }
+      const merged = reconcileCatalogSnapshot(current, remote, Date.now())
+      if (remote.stale) {
+        merged.snapshot.lastSuccessAt = undefined
+        const failed = applySyncFailure(merged.snapshot, 'Offline · bundled catalog', Date.now())
+        merged.snapshot = failed.snapshot
+        merged.summary = failed.summary
+      }
       snapshot.value = merged.snapshot
       lastSummary.value = merged.summary
       pruneStalePinnedCode(merged.snapshot)
@@ -259,7 +280,7 @@ export function useLxRepoSync() {
   async function approveAndEnable(id: string): Promise<{ ok: boolean; error?: string }> {
     const target = snapshot.value.entries.find((e) => e.id === id)
     if (!target) return { ok: false, error: '未找到目标目录音源' }
-    if (!target.eligibleForExecution) {
+    if (!target.eligibleForExecution || !reviewed(target.slug, target.sha256)) {
       return { ok: false, error: '该脚本未通过合规与安全审核，禁止在隔离环境启用' }
     }
     try {

@@ -158,7 +158,7 @@ async function handleRestoreDeleted(): Promise<void> {
 </script>
 
 <template>
-  <div class="mt-5 rounded-2xl border border-ncm-divider bg-white p-5 sm:p-7">
+  <section data-lx-catalog class="mt-5 rounded-2xl border border-ncm-divider bg-white p-5 sm:p-7">
     <div class="flex flex-wrap items-center gap-2">
       <GitBranch :size="19" class="shrink-0 text-ncm-accent" aria-hidden="true" />
       <h2 class="text-lg font-semibold text-ncm-fg">{{ t('上游 LX 音源目录同步') }}</h2>
@@ -184,7 +184,7 @@ async function handleRestoreDeleted(): Promise<void> {
 
     <p class="mt-2 text-sm leading-[20px] text-ncm-faint">
       {{
-        t('自动同步 pdone/lx-music-source 仓库目录（默认每 6 小时增量检查，失败时保留上次可用快照）。所有同步条目默认禁用，仅通过合规与开源许可审核并固定 SHA-256 哈希后才可在隔离沙箱启用；版本变化需重新审核，不执行未知脚本、不外传凭据、不绕过付费或访问控制。')
+        t('每 6 小时检查一次更新。上游可用仅代表仓库探测结果。脚本通过审核后才能启用，更新版本需重新审核。')
       }}
     </p>
 
@@ -243,12 +243,12 @@ async function handleRestoreDeleted(): Promise<void> {
       </div>
     </div>
 
-    <p v-if="msg" class="mt-2 text-[12px] text-emerald-600">{{ msg }}</p>
-    <p v-if="err" class="mt-2 text-[12px] text-red-500">{{ err }}</p>
+    <p role="status" v-if="msg" class="mt-2 text-[12px] text-emerald-600">{{ msg }}</p>
+    <p role="alert" v-if="err" class="mt-2 text-[12px] text-red-500">{{ err }}</p>
 
     <ul
       v-if="repo.entries.value.length"
-      class="mt-4 divide-y divide-ncm-divider rounded-xl border border-ncm-divider"
+      class="mt-4 max-h-96 overflow-auto divide-y divide-ncm-divider rounded-xl border border-ncm-divider"
     >
       <li
         v-for="entry in repo.entries.value"
@@ -354,5 +354,5 @@ async function handleRestoreDeleted(): Promise<void> {
     >
       {{ t('目录暂无条目。点击「手动刷新」从 pdone/lx-music-source 同步音源目录。') }}
     </p>
-  </div>
+  </section>
 </template>

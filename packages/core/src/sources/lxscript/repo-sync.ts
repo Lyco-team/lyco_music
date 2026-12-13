@@ -63,6 +63,7 @@ export interface RemoteCatalogItem {
 
 /** 远端目录批次 DTO */
 export interface RemoteCatalogBatch {
+  stale?: boolean
   notModified: boolean
   repoHasLicense: boolean
   etag?: string
@@ -629,6 +630,7 @@ async function fetchFromMetadataEndpoint(
     }
     if (res.statusCode !== 200) return null
     const data = JSON.parse(res.body) as {
+      stale?: boolean
       ok?: boolean
       repoHasLicense?: boolean
       etag?: string
@@ -637,9 +639,10 @@ async function fetchFromMetadataEndpoint(
       healthUpdatedAt?: string
       items?: RemoteCatalogItem[]
     }
-    if (!data || data.ok !== true || !Array.isArray(data.items)) return null
+    if (!data || data.ok !== true || !Array.isArray(data.items) || !data.items.length) return null
     return {
       notModified: false,
+      stale: data.stale === true,
       repoHasLicense: Boolean(data.repoHasLicense),
       etag: data.etag ?? headerValue(res.headers, 'etag'),
       treeSha: data.treeSha,
@@ -740,7 +743,7 @@ async function fetchHealthInfo(
 
 /**
  * 拉取 pdone/lx-music-source 的最新目录批次（零脚本执行，支持 ETag / blobSha 增量同步）。
- * 优先使用同源只读元数据接口（避免国内直连 GitHub 受阻，且不分发源码）；失败自动回落直连 GitHub。
+ * 优先使用同源只读元数据接口（避免国内直连 GitHub 受阻，且不分发源码）；失败保留本地目录。
  */
 export async function fetchPdoneRemoteCatalog(
   input: FetchPdoneCatalogInput,
@@ -752,7 +755,8 @@ export async function fetchPdoneRemoteCatalog(
       input.catalogEndpoint,
       input.prev.etag,
     )
-    if (viaEndpoint) return viaEndpoint
+    if (!viaEndpoint) throw new Error("LX catalog unavailable")
+    return viaEndpoint
   }
 
   const [tree, health] = await Promise.all([
@@ -783,7 +787,7 @@ export async function fetchPdoneRemoteCatalog(
   }
   const versions = parseCreateLatestVersions(pyRes.body)
   const slugs = Object.keys(versions).sort()
-  if (slugs.length === 0) {
+  if (slugs.length === 0 || slugs.length > 100) {
     throw new Error('上游 CreateLatest.py 未解析出有效音源目录')
   }
 
@@ -835,28 +839,8 @@ export async function fetchPdoneRemoteCatalog(
       timeout: 15000,
       credentials: 'omit',
     })
-    if (scriptRes.statusCode !== 200) {
-      if (prevEntry) {
-        items.push({
-          slug,
-          path,
-          rawUrl,
-          name: prevEntry.name,
-          version: prevEntry.version,
-          author: prevEntry.author,
-          description: prevEntry.description,
-          license: prevEntry.license,
-          licenseKind: prevEntry.licenseKind,
-          blobSha: prevEntry.blobSha,
-          sha256: prevEntry.sha256,
-          bytes: prevEntry.bytes,
-          upstreamHealth,
-          auditFlags: [...prevEntry.auditFlags],
-          blockingFlags: [...prevEntry.blockingFlags],
-          eligibleForExecution: prevEntry.eligibleForExecution,
-        })
-      }
-      continue
+    if (scriptRes.statusCode !== 200 || !scriptRes.body) {
+      throw new Error('Incomplete catalog: ' + slug)
     }
 
     const audit = auditLxScript(scriptRes.body, { repoHasLicense })
