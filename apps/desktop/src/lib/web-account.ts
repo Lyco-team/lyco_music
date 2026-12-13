@@ -124,6 +124,7 @@ async function load(): Promise<void> {
       throw new Error('账号服务暂不可用，请重试。')
     }
     if (!me.lilyco.signedIn) {
+      window.dispatchEvent(new Event('music-session-ended'))
       const scope = reconcileWebAccountScope(null)
       await unbindWebMembershipAndSync(scope.changed)
       if (scope.changed) await reloadLibraryFromStorage()
@@ -168,6 +169,7 @@ function restore(force = false): Promise<void> {
 async function logout(): Promise<void> {
   const response = await fetch('/api/account/logout', { method: 'POST', redirect: 'error' })
   if (response.status !== 204) throw new Error('退出失败，请重试。')
+  window.dispatchEvent(new Event('music-session-ended'))
   reconcileWebAccountScope(null)
   await unbindWebMembershipAndSync(true)
   await reloadLibraryFromStorage()

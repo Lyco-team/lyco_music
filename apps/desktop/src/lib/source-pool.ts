@@ -90,7 +90,11 @@ async function sha256Hex(text: string): Promise<string> {
  * 返回实际装载的脚本数（供设置页展示）。失败不抛错：
  * 订阅本身还有效，只是脚本源暂时拿不到，内置源照样能播。
  */
-export async function syncScriptSources(): Promise<number> {
+let running: Promise<number> | null = null
+export function syncScriptSources(): Promise<number> {
+  return running ??= syncOnce().finally(() => { running = null })
+}
+async function syncOnce(): Promise<number> {
   const entries: PoolEntry[] = []
 
   let status
@@ -103,7 +107,7 @@ export async function syncScriptSources(): Promise<number> {
 
   const scripts =
     status && status.state === 'active'
-      ? status.sources.filter((s) => s.type === 'script' && s.url && s.enabled !== false)
+      ? status.sources.filter((s) => s.type === 'script' && s.url && s.enabled !== false && !/^https?:\/\/lain42\.top\/sources\//i.test(s.url))
       : []
 
   const cache = await readCache()

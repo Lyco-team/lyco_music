@@ -146,6 +146,23 @@ export function ensureDesktopPlatform(): void {
   }
 
   // 仅在网页环境（无 Electron 原生桥）注入同源国内网易云补救，防止海外边缘出口误判免费曲目不可播
+  if (typeof location !== 'undefined' && location.origin === 'https://music.lilyco42.top') {
+    const wy = getSource('wy')
+    const search = wy.musicSearch?.bind(wy)
+    if (search) wy.musicSearch = async (keyword, page, limit) => {
+      const { webAccount } = await import('./web-account')
+      if (webAccount.signedIn.value) return search(keyword, page, limit)
+      const response = await fetch('/api/search?q=' + encodeURIComponent(keyword), {credentials:'omit'})
+      const data = await response.json() as { list?: Array<{id:string;name:string;artist:string;album:string;pic:string;duration:number}> }
+      const tracks = data.list ?? []
+      return {source:'wy',total:tracks.length,allPage:Math.ceil(tracks.length/limit),page,limit,
+        list:tracks.slice((page-1)*limit,page*limit).map(track=>({
+          id:track.id,songmid:track.id,source:'wy' as const,name:track.name,singer:track.artist,
+          albumName:track.album,picUrl:track.pic,interval:Math.floor(track.duration / 1000),
+        }))}
+    }
+  }
+
   if (!nativeBridge()?.request) {
     setMusicUrlProvider(async (songInfo: MusicItem, quality: Quality): Promise<MusicUrlInfo> => {
       try {

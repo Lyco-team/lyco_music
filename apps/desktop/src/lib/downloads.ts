@@ -214,6 +214,7 @@ const manager = new DownloadManager({
     }
   },
   resolveStream: async (task): Promise<ResolvedStream | null> => {
+    if (typeof location !== 'undefined' && location.origin === 'https://music.lilyco42.top') return null
     const source = getSource(task.item.source)
     if (!source?.getMusicUrl) return null
     if (prefs.autoSwitchOnDownloadFail && task.item.source !== 'local') {

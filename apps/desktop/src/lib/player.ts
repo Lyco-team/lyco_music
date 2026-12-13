@@ -27,6 +27,9 @@ import {
   type SourceAttempt,
   type SourceId,
 } from '@lxmn/core'
+import { access, membersOnlyFull, usage } from './music-access'
+import { musicWeb } from './web-account'
+import { toast } from './toast'
 import { library } from './sync'
 import { resolveWithFallback } from './fallback'
 import { findSameSong } from './same-song'
@@ -349,6 +352,14 @@ let streamAttempt = 0
  * 绝不能覆盖当前曲目的音频地址或状态（修复旧歌串播与 stale playingItem 复用 bug）。
  */
 let playToken = 0
+let selection = 0
+if (typeof window !== 'undefined') window.addEventListener('music-session-ended', () => {
+  selection++; playToken++; lyricToken++; lyricRequest++
+  stopPlayback()
+  state.lyric = state.tlyric = state.romalrc = state.ylyric = ''
+  state.queue = []; state.index = -1; state.playingItem = null
+  usage.value = null
+})
 
 /**
  * 本轮播放里「地址取到了但放不出来」的音源。
@@ -390,6 +401,7 @@ async function resolveAndPlay(
     try {
       const exclude = allowCrossSource && attempt >= MAX_STREAM_RETRY ? item.source : undefined
       const outcome = await resolveWithFallback(item, state.quality, {
+        fullOnly: membersOnlyFull(),
         allowCrossSource,
         exclude,
         excludeReason: exclude ? 'failed' : undefined,
@@ -400,6 +412,12 @@ async function resolveAndPlay(
       state.sourceAttempts = collectedAttempts
 
       const info = outcome.info
+      try { await access('play', queueItem, true) }
+      catch (error) {
+        if (token === playToken) { stopPlayback(); state.loading = false; state.error = String(error); toast(state.error) }
+        return
+      }
+      if (token !== playToken) return
       const played = outcome.switched ? outcome.item : item
       attemptedPlayItem = played
       state.url = info.url
@@ -466,10 +484,11 @@ async function resolveAndPlay(
 async function ensureStreamUrl(): Promise<string> {
   const item = state.playingItem ?? current.value
   if (!item) throw new Error('没有正在播放的歌曲')
+  await access('download', current.value ?? item)
   if (state.isPreview || item.source === 'it') throw new Error('试听片段不提供歌曲下载')
   if (state.loading) throw new Error("正在切换音源，请稍候")
   if (state.url) return state.url
-  const outcome = await resolveWithFallback(item, state.quality)
+  const outcome = await resolveWithFallback(item, state.quality, { fullOnly: true })
   if (outcome.info.isPreview || outcome.item?.source === 'it') throw new Error('试听片段不提供歌曲下载')
   return outcome.info.url
 }
@@ -511,7 +530,8 @@ async function retryAfterTrialClip(): Promise<void> {
   const item = state.playingItem ?? current.value
   const queueItem = current.value ?? item
   if (!item || !queueItem) return
-  if (state.manualSource !== null) {
+  if (membersOnlyFull()) stopPlayback()
+  if (!membersOnlyFull() && state.manualSource !== null) {
     state.trialRetried = true
     state.isPreview = true
     state.previewNote = state.previewNote || '当前仅播放平台试听片段，完整版需对应平台会员或授权'
@@ -530,12 +550,14 @@ async function retryAfterTrialClip(): Promise<void> {
   }
   try {
     const outcome = await resolveWithFallback(queueItem, state.quality, {
+      fullOnly: membersOnlyFull(),
       exclude: item.source,
       excludeReason: 'trial',
       avoid: [...badSources, item.source],
     })
     if (token !== playToken) return
     state.sourceAttempts = mergeAttempts(state.sourceAttempts, outcome.attempts)
+    if (outcome.info.isPreview && membersOnlyFull()) throw new Error('暂无完整版')
     if (outcome.info.isPreview) {
       state.isPreview = true
       state.previewNote = '当前仅播放平台试听片段，完整版需对应平台会员或授权'
@@ -560,6 +582,12 @@ async function retryAfterTrialClip(): Promise<void> {
     if (token !== playToken) return
     if (e instanceof FallbackError) {
       state.sourceAttempts = mergeAttempts(state.sourceAttempts, e.attempts)
+    }
+    if (membersOnlyFull()) {
+      stopPlayback()
+      state.isPreview = false
+      state.error = '暂时没有可播放的完整版本'
+      return
     }
     if (previewSnapshot.url) {
       state.url = previewSnapshot.url
@@ -598,6 +626,17 @@ let lyricToken = 0
  *   2. 有词但没有翻译/罗马音 -> 去网易云找同一首，借它的 tlyric / romalrc。
  *      酷狗、酷我、咪咕都没有翻译和罗马音接口，网易云是唯一来源。
  */
+let lyricRequest = 0
+async function requestLyrics(item: MusicItem): Promise<void> {
+  const n = ++lyricRequest
+  try {
+    await access('lyrics', item)
+    if (n === lyricRequest && current.value && trackKey(item) === trackKey(current.value)) await loadLyric(item)
+  } catch(e) {
+    if (n === lyricRequest) { state.lyricLoading=false; toast(e instanceof Error ? e.message : '无法加载歌词') }
+  }
+}
+
 async function loadLyric(item: MusicItem): Promise<void> {
   const token = ++lyricToken
   state.lyricLoading = true
@@ -662,7 +701,10 @@ async function loadLyric(item: MusicItem): Promise<void> {
   }
 
   if (token !== lyricToken) return
-  if (lyric.trim()) commit(lyric, tlyric, romalrc, ylyric)
+  if (lyric.trim()) {
+      await access('lyrics', item, true)
+      if (!commit(lyric, tlyric, romalrc, ylyric)) return
+    }
 
   // 第二层补全：有词但缺翻译/罗马音/逐字，去网易云借
   if (lyric.trim() && (!tlyric || !romalrc || !ylyric) && target.source !== 'local' && target.source !== 'wy') {
@@ -769,6 +811,13 @@ export function usePlayer() {
 
   /** 播放指定曲目：把它插入队列并立即播放 */
   async function play(item: MusicItem, queue?: MusicItem[]): Promise<void> {
+    const seq = ++selection
+    try { await access('play', item) }
+    catch (e) { if(seq===selection) toast(e instanceof Error ? e.message : '请先登录'); return }
+    if (seq !== selection) return
+    lyricRequest++
+    lyricToken++
+    state.lyric = state.tlyric = state.romalrc = state.ylyric = ''
     if (queue?.length) {
       state.queue = queue
       state.index = queue.findIndex(x => x.songmid === item.songmid && x.source === item.source)
@@ -801,9 +850,8 @@ export function usePlayer() {
     stopPlayback()
     pendingResume = resumeAt(item)
     // Lyrics and subtitles can be available even when stream resolution fails.
-    void loadLyric(item).catch(() => {
-      if (token === playToken) state.lyricLoading = false
-    })
+    if (!musicWeb || state.lyricOpen) void requestLyrics(item)
+    else if (!location.hash.startsWith('#/player')) state.lyricLoading = false
     await resolveAndPlay(item, 0, { token, allowCrossSource: true, queueItem: item })
     if (token === playToken && !state.error) void loadPic(item)
   }
@@ -935,6 +983,7 @@ export function usePlayer() {
   /** 桌面歌词浮层开关（底栏「词」+ L 快捷键） */
   function toggleLyric(): void {
     state.lyricOpen = !state.lyricOpen
+    if (state.lyricOpen && current.value) void requestLyrics(current.value)
   }
 
   /** 静音：记住原音量，再按还原 */
@@ -961,6 +1010,12 @@ export function usePlayer() {
     if (!state.url) {
       // 还没取到地址（比如首次点播放），走完整的取流流程
       void play(item)
+      return
+    }
+    if (!state.playing && musicWeb) {
+      const token = playToken
+      void access('play', item, true).then(() => { if (token === playToken) state.playing = true })
+        .catch(e => toast(String(e)))
       return
     }
     state.playing = !state.playing
@@ -991,7 +1046,7 @@ export function usePlayer() {
       await resolveAndPlay(queueItem, 0, { token, allowCrossSource: true, queueItem })
       if (token !== playToken) return { ok: false, message: '已切换曲目' }
       if (!state.error) {
-        void loadLyric(queueItem)
+        if (!musicWeb || state.lyricOpen || location.hash.startsWith('#/player')) void requestLyrics(queueItem)
         void loadPic(queueItem)
         const label = state.actualSourceLabel || sourceDisplayName(queueItem.source)
         return {
@@ -1021,7 +1076,9 @@ export function usePlayer() {
 
     let outcome
     try {
-      outcome = await resolveWithFallback(candidate, state.quality, { allowCrossSource: false })
+      await access('play', queueItem)
+      outcome = await resolveWithFallback(candidate, state.quality, { allowCrossSource: false, fullOnly: membersOnlyFull() })
+      await access('play', queueItem, true)
     } catch (e) {
       if (e instanceof FallbackError) {
         state.sourceAttempts = mergeAttempts(state.sourceAttempts, e.attempts)
@@ -1061,7 +1118,7 @@ export function usePlayer() {
         state.isPreview = false
         state.previewNote = ''
       }
-      void loadLyric(queueItem)
+      if (!musicWeb || state.lyricOpen || location.hash.startsWith('#/player')) void requestLyrics(queueItem)
       void loadPic(queueItem)
       return {
         ok: true,
@@ -1118,6 +1175,7 @@ export function usePlayer() {
   }
 
   return {
+    requestLyrics,
     state: readonly(state) as Readonly<PlayerState>,
     current,
     availableSources,
