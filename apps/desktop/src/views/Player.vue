@@ -476,7 +476,7 @@ const QUALITY_LABEL: Record<string, string> = {
   '128k': '标准', '320k': '极高', flac: '无损', flac24bit: 'Hi-Res',
   hires: 'Hi-Res', atmos: '沉浸环绕', master: '超清母带',
 }
-const qualityLabel = computed(() => QUALITY_LABEL[state.quality] ?? state.quality)
+const qualityLabel = computed(() => (state.url && state.streamFormat) || QUALITY_LABEL[state.quality] || state.quality)
 
 /* 播放模式：图标随模式变，点一下切下一档 */
 const modeIcon = computed(() => {

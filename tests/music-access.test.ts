@@ -40,3 +40,14 @@ it('uses the complete single for a restricted album, rejecting covers, wrong len
   expect(getMusicUrl.mock.calls.map(([song])=>song.songmid)).toEqual([11,14,15])
   expect(item.songmid).toBe(11)
 })
+it('chooses the lossless edition when MP3 resolves first',async()=>{
+  const item={...track,songmid:11}
+  registerSource('wy',{id:'wy',musicSearch:async()=>({list:[{...item,songmid:12},{...item,songmid:13}]}),
+    getMusicUrl:async (song:typeof item)=>{
+      if(song.songmid===11) throw new Error('VIP')
+      if(song.songmid===13) await new Promise(resolve=>setTimeout(resolve,10))
+      return {url:'https://test.invalid/'+song.songmid,quality:song.songmid===13?'flac':'128k'}
+    }} as unknown as MusicSource)
+  pool.list.mockReturnValue([])
+  expect((await resolveWithFallback(item,'flac',{fullOnly:true})).item.songmid).toBe(13)
+})

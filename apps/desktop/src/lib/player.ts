@@ -50,6 +50,8 @@ export interface PlayerState {
   duration: number
   volume: number
   quality: Quality
+  preferredQuality: Quality
+  streamFormat: string
   loading: boolean
   error: string
   /** 当前曲目的歌词行（原始 LRC） */
@@ -106,6 +108,20 @@ function readRate(): number {
   }
 }
 
+const QUALITY_KEY = 'lxmn.playback.preferredQuality'
+function readQuality(): Quality {
+  try {
+    const saved = localStorage.getItem(QUALITY_KEY) as Quality
+    if (qualityOrder.includes(saved)) return saved
+  } catch { /* Storage may be disabled. */ }
+  return typeof location !== 'undefined' && location.protocol === 'file:' ? 'flac' : '320k'
+}
+
+function formatStream(info: { type?: string; bitrate?: number }): string {
+  if (!info.type || !info.bitrate || info.bitrate <= 0) return ''
+  return info.type.toUpperCase() + ' · ' + Math.round(info.bitrate / 1000) + ' kbps'
+}
+
 const state = reactive<PlayerState>({
   queue: [],
   index: -1,
@@ -113,7 +129,9 @@ const state = reactive<PlayerState>({
   currentTime: 0,
   duration: 0,
   volume: 0.7,
-  quality: '320k',
+  quality: readQuality(),
+  preferredQuality: readQuality(),
+  streamFormat: '',
   loading: false,
   error: '',
   lyric: '',
@@ -400,7 +418,7 @@ async function resolveAndPlay(
     let attemptedPlayItem: MusicItem | null = null
     try {
       const exclude = allowCrossSource && attempt >= MAX_STREAM_RETRY ? item.source : undefined
-      const outcome = await resolveWithFallback(item, state.quality, {
+      const outcome = await resolveWithFallback(item, state.preferredQuality, {
         fullOnly: membersOnlyFull(),
         allowCrossSource,
         exclude,
@@ -422,6 +440,7 @@ async function resolveAndPlay(
       attemptedPlayItem = played
       state.url = info.url
       state.quality = info.quality
+      state.streamFormat = formatStream(info)
       state.playingItem = played
       state.actualSource = played.source
       state.actualSourceLabel = sourceDisplayName(played.source)
@@ -488,7 +507,7 @@ async function ensureStreamUrl(): Promise<string> {
   if (state.isPreview || item.source === 'it') throw new Error('试听片段不提供歌曲下载')
   if (state.loading) throw new Error("正在切换音源，请稍候")
   if (state.url) return state.url
-  const outcome = await resolveWithFallback(item, state.quality, { fullOnly: true })
+  const outcome = await resolveWithFallback(item, state.preferredQuality, { fullOnly: true })
   if (outcome.info.isPreview || outcome.item?.source === 'it') throw new Error('试听片段不提供歌曲下载')
   return outcome.info.url
 }
@@ -542,6 +561,7 @@ async function retryAfterTrialClip(): Promise<void> {
   const previewSnapshot = {
     url: state.url,
     quality: state.quality,
+    streamFormat: state.streamFormat,
     playingItem: item,
     actualSource: state.actualSource,
     actualSourceLabel: state.actualSourceLabel,
@@ -549,7 +569,7 @@ async function retryAfterTrialClip(): Promise<void> {
     picUrl: state.picUrl,
   }
   try {
-    const outcome = await resolveWithFallback(queueItem, state.quality, {
+    const outcome = await resolveWithFallback(queueItem, state.preferredQuality, {
       fullOnly: membersOnlyFull(),
       exclude: item.source,
       excludeReason: 'trial',
@@ -567,6 +587,7 @@ async function retryAfterTrialClip(): Promise<void> {
     const played = outcome.switched ? outcome.item : queueItem
     state.url = outcome.info.url
     state.quality = outcome.info.quality
+    state.streamFormat = formatStream(outcome.info)
     state.playingItem = played
     state.actualSource = played.source
     state.actualSourceLabel = sourceDisplayName(played.source)
@@ -592,6 +613,7 @@ async function retryAfterTrialClip(): Promise<void> {
     if (previewSnapshot.url) {
       state.url = previewSnapshot.url
       state.quality = previewSnapshot.quality
+      state.streamFormat = previewSnapshot.streamFormat
       state.playingItem = previewSnapshot.playingItem
       state.actualSource = previewSnapshot.actualSource
       state.actualSourceLabel = previewSnapshot.actualSourceLabel
@@ -1077,7 +1099,7 @@ export function usePlayer() {
     let outcome
     try {
       await access('play', queueItem)
-      outcome = await resolveWithFallback(candidate, state.quality, { allowCrossSource: false, fullOnly: membersOnlyFull() })
+      outcome = await resolveWithFallback(candidate, state.preferredQuality, { allowCrossSource: false, fullOnly: membersOnlyFull() })
       await access('play', queueItem, true)
     } catch (e) {
       if (e instanceof FallbackError) {
@@ -1100,6 +1122,7 @@ export function usePlayer() {
     state.sourceAttempts = mergeAttempts(state.sourceAttempts, outcome.attempts)
     state.url = outcome.info.url
     state.quality = outcome.info.quality
+    state.streamFormat = formatStream(outcome.info)
     state.playingItem = candidate
     state.actualSource = candidate.source
     state.actualSourceLabel = label
@@ -1142,9 +1165,13 @@ export function usePlayer() {
 
   /** 切换音质后立刻用新音质重取当前曲目 */
   async function setQuality(q: Quality): Promise<void> {
-    state.quality = q
+    if (!qualityOrder.includes(q)) return
+    state.preferredQuality = q
+    try { localStorage.setItem(QUALITY_KEY, q) } catch { /* Session only. */ }
     const item = current.value
+    if (!item) state.quality = q
     if (item) {
+      pendingResume = state.currentTime
       const token = ++playToken
       streamAttempt = 0
       state.trialRetried = false

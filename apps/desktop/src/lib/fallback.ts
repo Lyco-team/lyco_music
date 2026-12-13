@@ -16,6 +16,7 @@ import {
   hasSource,
   isUnplayableMessage,
   pickBestMatch,
+  qualityOrder,
   sourceDisplayName,
   summarizeSourceError,
   toMusicInfo,
@@ -200,11 +201,25 @@ export async function resolveWithFallback(
         return true
       }).slice(0, 2)
       if (otherEditions.length) {
-        const result = await Promise.any(otherEditions.map(async track => {
+        const probes = otherEditions.map(async track => {
           const info = await wy.getMusicUrl(track, quality)
           if (info.isPreview || !/^https?:\/\//i.test(info.url)) throw new Error('Incomplete stream')
           return { info, item: track }
-        }))
+        })
+        let result = await Promise.any(probes)
+        // Give a slower, higher-quality edition a short chance to finish.
+        if (probes.length > 1 && qualityOrder.indexOf(result.info.quality) > qualityOrder.indexOf(quality)) {
+          const settled = await Promise.race([
+            Promise.allSettled(probes),
+            new Promise<null>(resolve => setTimeout(() => resolve(null), 600)),
+          ])
+          for (const response of settled ?? []) {
+            if (response.status === 'fulfilled' &&
+                qualityOrder.indexOf(response.value.info.quality) < qualityOrder.indexOf(result.info.quality)) {
+              result = response.value
+            }
+          }
+        }
         attempts.push({source:'wy', label:sourceDisplayName('wy'), status:'full',
           matchedTitle:result.item.name, matchedArtist:result.item.singer})
         return { ...result, switched:true, attempts }
