@@ -20,6 +20,7 @@ import { findSameSong } from '@/lib/same-song'
 import { karaokeSpans } from '@/lib/lyric-karaoke'
 import { takeReturnPath } from '@/lib/player-return'
 import { lyricScrollDelta, type LyricScrollMode } from '@/lib/lyric-style'
+import TrackExports from '@/components/TrackExports.vue'
 import { buildLrc } from '@/lib/lrc-export'
 import { audioExt, saveText, safeFileName, saveUrl } from '@/lib/download'
 import { toast } from '@/lib/toast'
@@ -1122,7 +1123,7 @@ function playFromQueue(i: number): void {
 </script>
 
 <template>
-  <div class="relative h-full w-full overflow-hidden bg-ncmd-bg text-ncmd-fg">
+  <div class="track-page relative h-full w-full overflow-hidden bg-ncmd-bg text-ncmd-fg">
     <!--
       模糊背景：把封面放大到铺满再重模糊，模拟网易云的「沉浸式」底色。
       两层叠加 —— 图片本身 + 一层压暗，否则亮色封面会让白色歌词读不清。
@@ -1142,7 +1143,7 @@ function playFromQueue(i: number): void {
     </div>
 
     <!-- 顶栏：与背景融合，不另做色块 -->
-    <div class="absolute inset-x-0 top-0 z-10 flex h-[72px] items-center justify-between pl-6 pr-1 [app-region:drag]">
+    <div class="track-header absolute inset-x-0 top-0 z-10 flex h-[72px] items-center justify-between pl-6 pr-1 [app-region:drag]">
       <!-- 左上：折叠箭头 -->
       <button type="button" class="text-ncmd-muted hover:text-ncmd-fg [app-region:no-drag]" aria-label="收起播放器模式" @click="close">
         <svg viewBox="0 0 24 24" class="size-5 stroke-current" fill="none" stroke-width="1.8">
@@ -1166,7 +1167,7 @@ function playFromQueue(i: number): void {
     </div>
 
     <!-- 主体：左黑胶 / 右信息歌词 -->
-    <div class="flex h-full pt-[72px] pb-[102px]">
+    <div class="track-body flex h-full pt-[72px] pb-[102px]">
       <!-- ============ 左侧黑胶区 (x=0~930) ============ -->
       <div class="relative flex w-[820px] shrink-0 items-center justify-center">
         <!-- 黑胶：外径 574px，中心略偏右下 -->
@@ -1185,11 +1186,11 @@ function playFromQueue(i: number): void {
                   alt=""
                   class="h-full w-full object-cover"
                   referrerpolicy="no-referrer"
-                  @error="($event.target as HTMLImageElement).src = './art/cover-default.jpg'"
+                  @error="($event.target as HTMLImageElement).src = './art/cover-default.webp'"
                 />
                 <img
                   v-else
-                  :src="'./art/cover-default.jpg'"
+                  :src="'./art/cover-default.webp'"
                   alt=""
                   class="h-full w-full object-cover"
                 />
@@ -1296,7 +1297,7 @@ function playFromQueue(i: number): void {
         </p>
 
         <!-- 页签切换器（shadcn-vue Tabs）：222x42，圆角 21px，位于 (1005,265) -->
-        <Tabs v-model="activeTab" class="mt-[28px] flex min-h-0 flex-1 flex-col">
+        <Tabs v-model="activeTab" class="track-tabs mt-[28px] flex min-h-0 flex-1 flex-col">
           <div class="flex items-center justify-between gap-3">
             <TabsList class="shrink-0">
               <TabsTrigger v-for="t in tabs" :key="t.key" :value="t.key">
@@ -1394,7 +1395,11 @@ function playFromQueue(i: number): void {
           </div>
 
           <!-- 歌词区：与页签间留约 260px 空白，起始 y=573 -->
-          <TabsContent value="lyric" class="mt-[24px] flex min-h-0 max-w-[620px] flex-1 flex-col pb-4">
+          <TabsContent value="lyric" class="track-lyrics mt-[24px] flex min-h-0 max-w-[620px] flex-1 flex-col pb-4">
+            <TrackExports v-if="current" :key="current.source + '-' + current.id"
+              :name="current.name" :artist="current.singer" :busy="downloading"
+              :plain="isPlainLyric" :preview="state.isPreview" :lines="lyrics" :duration="state.duration"
+              @audio="downloadCurrent" @lrc="exportLyric" />
             <div
               ref="lyricBox"
               class="relative min-h-0 flex-1 overflow-y-auto pr-3"
@@ -1652,7 +1657,7 @@ function playFromQueue(i: number): void {
     </div>
 
     <!-- ============ 底部播放条：高 102px ============ -->
-    <div class="absolute inset-x-0 bottom-0 h-[102px] bg-ncmd-bottombar">
+    <div class="track-footer absolute inset-x-0 bottom-0 h-[102px] bg-ncmd-bottombar">
       <!-- 进度条贴顶，高 3~4px：可点击跳转 -->
       <div
         class="absolute inset-x-0 top-0 h-[4px] cursor-pointer bg-ncmd-elevated"
@@ -1996,3 +2001,38 @@ function playFromQueue(i: number): void {
 
   </div>
 </template>
+
+<style scoped>
+.track-body { position:relative; }
+.track-body > :first-child { width:52%; }
+.track-body > :last-child { margin-left:0; padding-right:3vw; }
+@media(max-width:1190px) {
+  .track-body > :first-child > :first-child { scale:.76; }
+  .track-footer > :nth-child(2) { left:20px; max-width:22%; }
+  .track-footer > :last-child { right:18px; gap:14px; }
+  .track-footer > :nth-child(3) { gap:16px; }
+}
+@media(max-width:980px) {
+  .track-body > :first-child { display:none; }
+  .track-body > :last-child { padding:8px 4vw 0; max-width:700px; margin:auto; height:100%; }
+  .track-footer > :nth-child(2) { display:none; }
+  .track-footer > :nth-child(3) { left:24%; }
+  .track-page > .z-50 { max-width:calc(100% - 24px);right:12px; }
+}
+@media(max-width:720px) {
+  .track-header { height:46px; padding-left:14px; }
+  .track-body { padding-top:46px; padding-bottom:106px; }
+  .track-body h1 { font-size:24px; line-height:32px; flex:1 0 100%; }
+  .track-body > :last-child > :first-child { flex-wrap:wrap; gap:4px; }
+  .track-body > :last-child > p { font-size:14px; margin-top:3px; line-height:20px; }
+  .track-body > :last-child > p:nth-child(3) { display:none; }
+  .track-tabs, .track-lyrics { margin-top:8px; }
+  .track-footer > :nth-child(3), .track-footer > :last-child { left:50%;right:auto;top:33px;translate:-50% -50%;gap:12px;white-space:nowrap; }
+  .track-footer > :last-child { top:81px;gap:23px; }
+  .track-footer > :nth-child(3) > span { display:none; }
+}
+@media(max-height:620px) {
+  .track-body { overflow:auto; }
+  .track-body > :last-child { min-height:485px; }
+}
+</style>

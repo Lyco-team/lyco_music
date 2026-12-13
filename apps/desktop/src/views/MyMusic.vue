@@ -647,7 +647,7 @@ watch(playlists, () => {
       </div>
 
       <div v-if="!playlists.length" class="mt-10 flex flex-col items-center">
-        <img :src="'./art/empty-favorites.jpg'" alt="" class="w-[180px] rounded-cover opacity-90" loading="lazy" />
+        <img :src="'./art/empty-favorites.webp'" alt="" class="w-[180px] rounded-cover opacity-90" loading="lazy" />
         <p class="mt-4 text-[15px] text-ncm-faint">{{ t('my.emptyPlaylists', '还没有歌单。点右上角「新建歌单」建一个。') }}</p>
       </div>
       <div v-else class="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-5">
@@ -666,9 +666,9 @@ watch(playlists, () => {
               alt=""
               class="size-full object-cover transition-transform duration-300 group-hover:scale-105"
               loading="lazy"
-              @error="($event.target as HTMLImageElement).src = './art/cover-default.jpg'"
+              @error="($event.target as HTMLImageElement).src = './art/cover-default.webp'"
             />
-            <img v-else :src="'./art/cover-default.jpg'" alt="" class="size-full object-cover" loading="lazy" />
+            <img v-else :src="'./art/cover-default.webp'" alt="" class="size-full object-cover" loading="lazy" />
             <span class="tex-img" aria-hidden="true" />
             <span class="absolute right-2 top-2 rounded-pill bg-black/45 px-2 py-0.5 text-[12px] text-white">{{ pl.items.length }} 首</span>
             <span
@@ -697,11 +697,11 @@ watch(playlists, () => {
       <div class="flex items-start gap-5">
         <div class="relative size-[132px] shrink-0 overflow-hidden rounded-cover bg-ncm-fainter/30">
           <img
-            :src="coverOf(opened) || './art/cover-default.jpg'"
+            :src="coverOf(opened) || './art/cover-default.webp'"
             alt=""
             class="size-full object-cover"
             loading="lazy"
-            @error="($event.target as HTMLImageElement).src = './art/cover-default.jpg'"
+            @error="($event.target as HTMLImageElement).src = './art/cover-default.webp'"
           />
           <span class="tex-img" aria-hidden="true" />
         </div>
@@ -805,9 +805,9 @@ watch(playlists, () => {
               alt=""
               class="size-full object-cover"
               loading="lazy"
-              @error="($event.target as HTMLImageElement).src = './art/cover-default.jpg'"
+              @error="($event.target as HTMLImageElement).src = './art/cover-default.webp'"
             />
-            <img v-else :src="'./art/cover-default.jpg'" alt="" class="size-full object-cover" loading="lazy" />
+            <img v-else :src="'./art/cover-default.webp'" alt="" class="size-full object-cover" loading="lazy" />
             <button
               type="button"
               class="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"
@@ -849,7 +849,7 @@ watch(playlists, () => {
 
       <div v-if="!list.length" class="mt-10 flex flex-col items-center">
         <img
-          :src="tab === 'fav' ? './art/empty-favorites.jpg' : './art/empty-history.jpg'"
+          :src="tab === 'fav' ? './art/empty-favorites.webp' : './art/empty-history.webp'"
           alt=""
           class="w-[180px] rounded-cover opacity-90"
           loading="lazy"
@@ -877,9 +877,9 @@ watch(playlists, () => {
               alt=""
               class="size-full object-cover"
               loading="lazy"
-              @error="($event.target as HTMLImageElement).src = './art/cover-default.jpg'"
+              @error="($event.target as HTMLImageElement).src = './art/cover-default.webp'"
             />
-            <img v-else :src="'./art/cover-default.jpg'" alt="" class="size-full object-cover" loading="lazy" />
+            <img v-else :src="'./art/cover-default.webp'" alt="" class="size-full object-cover" loading="lazy" />
             <button
               type="button"
               class="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"

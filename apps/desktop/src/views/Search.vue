@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vNear } from '@/lib/near-view'
 /**
  * 搜索结果页
  *
@@ -83,29 +84,36 @@ const filtered = computed(() =>
 /* ---------- 封面补齐：酷我搜索不带图，靠 getPic 逐条补 ---------- */
 
 const pics = reactive<Record<string, string>>({})
-const keyOf = (item: MusicItem): string => item.source + '-' + String(item.songmid)
+const keyOf = (item: MusicItem): string => item.source + '-' + String(item.songmid ?? item.id)
 
 function picOf(item: MusicItem): string {
   return pics[keyOf(item)] || (typeof item.picUrl === 'string' ? item.picUrl : '')
 }
 
-async function hydratePics(items: MusicItem[]): Promise<void> {
-  const missing = items.filter(i => !picOf(i) && hasSource(i.source) && Boolean(getSource(i.source).getPic))
-  let cursor = 0
-  const worker = async (): Promise<void> => {
-    while (cursor < missing.length) {
-      const item = missing[cursor++]
-      if (!item) continue
+const visible = reactive(new Set<string>())
+const tasks: MusicItem[] = []
+let active = 0
+function revealCover(item: MusicItem) {
+  const id = keyOf(item)
+  if (visible.has(id)) return
+  visible.add(id)
+  if (picOf(item) || !hasSource(item.source) || !getSource(item.source).getPic) return
+  tasks.push(item)
+  if (active < 3) void loadCovers()
+}
+
+async function loadCovers() {
+  active++
+  try {
+    while (tasks.length) {
+      const item = tasks.shift()!
+      if (!filtered.value.includes(item)) { visible.delete(keyOf(item)); continue }
       try {
         const info = await getSource(item.source).getPic!(item)
         if (info.url) pics[keyOf(item)] = info.url
-      } catch {
-        // 单条失败不影响列表
-      }
+      } catch { /* Retain the local placeholder. */ }
     }
-  }
-  // 并发 3 个，避免一次打十几个请求把接口打停
-  await Promise.all([worker(), worker(), worker()])
+  } finally { active-- }
 }
 
 /**
@@ -138,7 +146,6 @@ async function run(): Promise<void> {
     playlistTotal.value = cached.playlistTotal
     loading.value = false
     // 组件重建后封面缓存也没了，补一次
-    void hydratePics(cached.list)
     // 刷新 TTL：从现在起再给五分钟
     saveSearchSnapshot({
       keyword: q,
@@ -172,7 +179,6 @@ async function run(): Promise<void> {
       tab: searchTab.value,
       playlistTotal: playlistTotal.value,
     })
-    void hydratePics(r.list)
   } catch (e) {
     if (seq !== requestSeq) return
     error.value = e instanceof Error ? e.message : String(e)
@@ -296,14 +302,15 @@ function fmtDuration(v: unknown): string {
     <p v-else-if="error" class="text-[15px] text-ncm-accent">{{ error }}</p>
     <p v-else-if="!keyword" class="text-[15px] text-ncm-faint">在上方输入关键词后回车</p>
     <div v-else-if="!list.length" class="flex flex-col items-center">
-      <img :src="'./art/empty-search.jpg'" alt="" class="w-[180px] rounded-cover opacity-90" loading="lazy" />
+      <img :src="'./art/empty-search.webp'" alt="" class="w-[180px] rounded-cover opacity-90" loading="lazy" />
       <p class="mt-4 text-[15px] text-ncm-faint">{{ t('search.empty', '没有找到相关歌曲') }}</p>
     </div>
 
     <ul v-else class="flex flex-col">
       <li
         v-for="(item, i) in filtered"
-        :key="item.source + '-' + item.songmid"
+        v-near="() => revealCover(item)"
+        :key="keyOf(item)"
         class="group flex h-[62px] cursor-pointer items-center gap-4 rounded-nav px-3 transition-colors hover:bg-black/5"
         :title="'点击播放：' + item.name"
         @click="play(item)"
@@ -312,15 +319,15 @@ function fmtDuration(v: unknown): string {
 
         <div class="relative size-[44px] shrink-0 overflow-hidden rounded-[5px] bg-ncm-fainter/30">
           <img
-            v-if="picOf(item)"
+            v-if="visible.has(keyOf(item)) && picOf(item)"
             :src="picOf(item)"
             alt=""
             class="size-full object-cover"
             loading="lazy"
             referrerpolicy="no-referrer"
-            @error="($event.target as HTMLImageElement).src = './art/cover-default.jpg'"
+            @error="($event.target as HTMLImageElement).src = './art/cover-default.webp'"
           />
-          <img v-else :src="'./art/cover-default.jpg'" alt="" class="size-full object-cover" loading="lazy" />
+          <img v-else :src="'./art/cover-default.webp'" alt="" class="size-full object-cover" loading="lazy" />
           <button
             type="button"
             class="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100"
