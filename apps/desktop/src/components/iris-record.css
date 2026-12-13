@@ -1,0 +1,130 @@
+/* Shared by React and Vue. Keep the motion independent of audio timing. */
+[data-iris-record="dusk"] {
+  --ir-night: #1b2348;
+  --ir-mid: #9b577d;
+  --ir-light: #ffda92;
+}
+[data-iris-record="tide"] {
+  --ir-night: #102e49;
+  --ir-mid: #20778f;
+  --ir-light: #aaf3d5;
+}
+[data-iris-record="rose"] {
+  --ir-night: #402644;
+  --ir-mid: #b35772;
+  --ir-light: #ffbd9c;
+}
+[data-iris-record="aurora"],
+.ly-iris[data-tone="aurora"] {
+  --ir-night: #102d3b;
+  --ir-mid: #297b6b;
+  --ir-light: #caf195;
+  --iris-top: var(--ir-night);
+  --iris-mid: var(--ir-mid);
+  --iris-glow: var(--ir-light);
+}
+[data-iris-record="violet"],
+.ly-iris[data-tone="violet"] {
+  --ir-night: #211e50;
+  --ir-mid: #7349a8;
+  --ir-light: #edc6ff;
+  --iris-top: var(--ir-night);
+  --iris-mid: var(--ir-mid);
+  --iris-glow: var(--ir-light);
+}
+[data-iris-record="amber"],
+.ly-iris[data-tone="amber"] {
+  --ir-night: #402031;
+  --ir-mid: #a35238;
+  --ir-light: #ffe499;
+  --iris-top: var(--ir-night);
+  --iris-mid: var(--ir-mid);
+  --iris-glow: var(--ir-light);
+}
+.ly-record {
+  display: block;
+  isolation: isolate;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: var(--ir-light);
+  background:
+    repeating-radial-gradient(circle, transparent 0 2px, #b9c8ff28 2.5px 3px),
+    conic-gradient(
+      from 30deg,
+      #101325,
+      #333a5b 10%,
+      #0d1020 19%,
+      #121626 40%,
+      #40415a 54%,
+      #101325 64%,
+      #101325
+    );
+  box-shadow:
+    0 14px 34px #0c0f315c,
+    0 0 0 1px #fff3ce6b,
+    inset 0 0 0 5px #101325;
+}
+.ly-record:before,
+.ly-record:after,
+.ly-record > i {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+}
+.ly-record:before {
+  inset: -6%;
+  border: 1px solid currentColor;
+  opacity: 0.5;
+  transform: rotate(-28deg) scaleX(1.25) scaleY(0.86);
+  z-index: -1;
+}
+.ly-record:after {
+  inset: 47%;
+  background: #17192b;
+  box-shadow: 0 0 0 2px #fffad3;
+}
+.ly-record > i {
+  inset: 22%;
+  background:
+    radial-gradient(circle at 64% 35%, #fff3cd 0 13%, transparent 13.8%),
+    linear-gradient(144deg, transparent 0 59%, var(--ir-night) 59.5%),
+    linear-gradient(32deg, var(--ir-mid) 0 33%, transparent 33.5%),
+    linear-gradient(var(--ir-night), var(--ir-mid) 45%, var(--ir-light) 74%);
+  box-shadow: 0 0 0 2px currentColor;
+  overflow: hidden;
+}
+.ly-record > i:before {
+  content: "✧";
+  position: absolute;
+  top: 13%;
+  left: 24%;
+  font:
+    normal 1.3em/1 Georgia,
+    serif;
+}
+.ly-record > i:after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    175deg,
+    transparent 0 4px,
+    #fff3cb99 4px 5px
+  );
+  clip-path: polygon(0 75%, 100% 68%, 100% 100%, 0 100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ly-record > i {
+    animation: ir-spin 12s linear infinite paused;
+  }
+  .ly-record[data-playing="true"] > i {
+    animation-play-state: running;
+  }
+  @keyframes ir-spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+}
