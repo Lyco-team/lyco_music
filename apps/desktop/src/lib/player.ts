@@ -466,7 +466,11 @@ async function resolveAndPlay(
 async function ensureStreamUrl(): Promise<string> {
   const item = state.playingItem ?? current.value
   if (!item) throw new Error('没有正在播放的歌曲')
+  if (state.isPreview || item.source === 'it') throw new Error('试听片段不提供歌曲下载')
+  if (state.loading) throw new Error("正在切换音源，请稍候")
+  if (state.url) return state.url
   const outcome = await resolveWithFallback(item, state.quality)
+  if (outcome.info.isPreview || outcome.item?.source === 'it') throw new Error('试听片段不提供歌曲下载')
   return outcome.info.url
 }
 

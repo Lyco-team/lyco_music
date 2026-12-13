@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import IrisMusic from '@/components/IrisMusic.vue'
 import { musicWeb } from '@/lib/web-account'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { vNear } from '@/lib/near-view'
+import { computed, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { coverFor } from '@/lib/covers'
 import { useI18n } from '@/lib/i18n'
@@ -34,27 +35,11 @@ const router = useRouter()
 
 /** 关键词 -> 真实封面 URL；取不到就留空，模板回退到内置占位图 */
 const covers = reactive<Record<string, string>>({})
-const loaded = ref(false)
 
 async function fillCover(key: string): Promise<void> {
   const url = await coverFor(key).catch(() => '')
   if (url) covers[key] = url
 }
-
-/**
- * 分两批取封面：先顶部 7 张频道卡（首屏就看得见），再下面那排歌单。
- *
- * 之前是一次性 Promise.all 全部 16 个关键词、全都回来才 loaded=true ——
- * 网慢的时候首屏要等两秒多才有图。现在顶部先到先渲染，下面一行后台补上；
- * 封面本身有 localStorage 缓存（见 lib/covers.ts），第二次打开几乎是瞬时的。
- */
-onMounted(async () => {
-  const channelKeys = [...new Set(channels.value.map(c => c.keyword))]
-  const rest = [...new Set(playlists.map(p => p.title))].filter(k => !channelKeys.includes(k))
-  await Promise.all(channelKeys.map(fillCover))
-  loaded.value = true
-  void Promise.all(rest.map(fillCover))
-})
 
 function picFor(keyword: string, fallback: string): string {
   return covers[keyword] || fallback
@@ -92,6 +77,7 @@ function openPlaylist(title: string): void {
       <div class="flex gap-5">
         <article
           v-for="ch in channels"
+          v-near="() => fillCover(ch.keyword)"
           :key="ch.title"
           class="group relative h-[266px] w-[207px] shrink-0 cursor-pointer overflow-hidden rounded-channel"
           :style="{ background: ch.tone }"
@@ -147,6 +133,7 @@ function openPlaylist(title: string): void {
       <div class="flex gap-5">
         <article
           v-for="pl in playlists"
+          v-near="() => fillCover(pl.title)"
           :key="pl.id"
           class="group w-[157px] shrink-0 cursor-pointer"
           @click="openPlaylist(pl.title)"
@@ -154,7 +141,7 @@ function openPlaylist(title: string): void {
           <!-- 封面 156x157，圆角 7px；无封面数据时用生成的占位图 -->
           <div class="relative h-[157px] w-[156px] overflow-hidden rounded-cover bg-ncm-fainter/40">
             <img
-              :src="picFor(pl.title, './art/playlist-default.jpg')"
+              :src="picFor(pl.title, './art/playlist-default.webp')"
               alt=""
               class="size-full object-cover"
               referrerpolicy="no-referrer"

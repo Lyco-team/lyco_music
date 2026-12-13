@@ -11,15 +11,29 @@ async function request({url}) {
     /^(health-status\/health-state\.json|main\/(CreateLatest\.py|[a-zA-Z0-9_-]+\/latest\.js))$/.test(url.slice(raw.length)))) {
     throw Error('Unexpected upstream')
   }
-  const res = await fetch(url, {
-    headers: {'User-Agent':'LycoMusic-Catalog/1.0'},
-    redirect:'error', signal:AbortSignal.timeout(5500),
-    cf:{cacheEverything:true,cacheTtlByStatus:{'200-299':1800,'400-599':0}},
-  })
-  if (!res.ok || Number(res.headers.get('content-length')) > 2000000) throw Error('Upstream unavailable')
-  const body = await res.text()
-  if (!body || body.length > 2000000) throw Error('Invalid upstream size')
-  return {body, statusCode:200, headers:{}}
+  const candidates = [url]
+  if (url.startsWith(raw)) {
+    const [branch,...path] = url.slice(raw.length).split('/')
+    candidates.push('https://cdn.jsdelivr.net/gh/pdone/lx-music-source@'+branch+'/'+path.join('/'))
+  }
+  let failure = 'fetch'
+  for (const target of candidates) {
+    const controller = new AbortController()
+    const timeout = setTimeout(()=>controller.abort(),3100)
+    try {
+      const res = await fetch(target, {
+        headers: {'User-Agent':'LycoMusic-Catalog/1.0'},
+        redirect:'manual', signal:controller.signal,
+      })
+      if (!res.ok) { failure='http-'+res.status; continue }
+      if (Number(res.headers.get('content-length')) > 2000000) throw Error('size')
+      const body = await res.text()
+      if (!body || body.length > 2000000) throw Error('size')
+      return {body, statusCode:200, headers:{}}
+    } catch { failure = 'network' }
+    finally { clearTimeout(timeout) }
+  }
+  throw Error(failure)
 }
 
 export async function catalog(req, cache = caches.default) {
@@ -40,8 +54,9 @@ export async function catalog(req, cache = caches.default) {
       res = new Response(body,{headers:{'Content-Type':'application/json; charset=utf-8',
         'Cache-Control':'public, max-age=0, s-maxage=1800, must-revalidate',ETag:etag}})
       await cache.put(key,res.clone()).catch(()=>{})
-    } catch {
-      return Response.json({...seed,ok:true,stale:true},{headers:{'Cache-Control':'no-store'}})
+    } catch (err) {
+      const reason = /^(network|http-[0-9]{3})$/.test(err.message) ? err.message : 'invalid'
+      return Response.json({...seed,ok:true,stale:true,reason},{headers:{'Cache-Control':'no-store'}})
     }
   }
   const tag = res.headers.get('etag')

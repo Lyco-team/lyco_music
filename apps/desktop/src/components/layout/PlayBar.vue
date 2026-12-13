@@ -41,7 +41,7 @@ const playingItem = computed(() => player.state.playingItem ?? player.current.va
 const playing = computed(() => player.state.playing)
 
 /** 封面：优先用实际在播曲目的图；没有就退回内置占位图，避免出现破图 */
-const cover = computed(() => player.state.picUrl || './art/cover-default.jpg')
+const cover = computed(() => player.state.picUrl || './art/cover-default.webp')
 
 function openPlayer(): void {
   // 记下从哪进的播放器模式：收起时原路返回，不再掉回首页丢掉搜索结果
