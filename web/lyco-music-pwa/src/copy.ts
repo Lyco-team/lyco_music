@@ -4,7 +4,7 @@ export type PwaDict = Record<string, string>;
 // zh-TW 不手写，运行时用 core 的 toTraditional 从简体逐字转换。
 export const ZH: PwaDict = {
   "pwa.docTitle": "Lyco Music · 网页只读入口 | lain42",
-  "pwa.eyebrow": "LYCO MUSIC · 网页只读入口 · v0.2.62",
+  "pwa.eyebrow": "LYCO MUSIC · 网页只读入口 · v0.2.67",
   "pwa.title": "先在这里看清楚，再去客户端听歌",
   "pwa.lead": "桌面与移动端共用同一份界面字典。这一页把歌单导入、搜歌单、音源兜底、多语言与下载方式一次讲清，并且可以直接切换简体 / 繁体 / 英文 / 韩文。",
   "pwa.readonly": "只读边界：本页不登录、不播放、不写入任何服务端数据；搜索、导入歌单与播放请安装桌面或移动客户端。",
@@ -33,7 +33,7 @@ export const ZH: PwaDict = {
   "pwa.cta.release": "GitHub Release",
   "pwa.cta.home": "返回 lain42 首页",
   "pwa.link.downloads": "软件下载中心",
-  "pwa.link.guideMeta": "16 节 · v0.2.62",
+  "pwa.link.guideMeta": "16 节 · v0.2.67",
   "pwa.link.guide": "Lyco Music 使用教程",
   "pwa.link.release": "最新 Release 与 11 个构建资产",
   "pwa.footer": "Lyco Music · 本地优先 · 可选会员与云同步 · Apache-2.0 · 本页为只读展示，不提供在线播放",
@@ -41,7 +41,7 @@ export const ZH: PwaDict = {
 
 export const EN: PwaDict = {
   "pwa.docTitle": "Lyco Music · Read-only web entry | lain42",
-  "pwa.eyebrow": "LYCO MUSIC · READ-ONLY WEB ENTRY · v0.2.62",
+  "pwa.eyebrow": "LYCO MUSIC · READ-ONLY WEB ENTRY · v0.2.67",
   "pwa.title": "See it here first, then listen in the app",
   "pwa.lead": "Desktop and mobile share one UI dictionary. This page explains playlist import, playlist search, source fallback, languages and downloads, and lets you switch between Simplified Chinese, Traditional Chinese, English and Korean.",
   "pwa.readonly": "Read-only: no sign-in, no playback, no server writes. Searching, importing playlists and listening all happen in the desktop or mobile app.",
@@ -70,7 +70,7 @@ export const EN: PwaDict = {
   "pwa.cta.release": "GitHub Release",
   "pwa.cta.home": "Back to lain42",
   "pwa.link.downloads": "Downloads center",
-  "pwa.link.guideMeta": "16 sections · v0.2.62",
+  "pwa.link.guideMeta": "16 sections · v0.2.67",
   "pwa.link.guide": "Lyco Music guide",
   "pwa.link.release": "Latest release and 11 build assets",
   "pwa.footer": "Lyco Music · local first · optional membership and sync · Apache-2.0 · read-only page, no online playback",
@@ -78,7 +78,7 @@ export const EN: PwaDict = {
 
 export const KO: PwaDict = {
   "pwa.docTitle": "Lyco Music · 읽기 전용 웹 | lain42",
-  "pwa.eyebrow": "LYCO MUSIC · 읽기 전용 웹 · v0.2.62",
+  "pwa.eyebrow": "LYCO MUSIC · 읽기 전용 웹 · v0.2.67",
   "pwa.title": "먼저 여기서 살펴보고, 앱에서 들으세요",
   "pwa.lead": "데스크톱과 모바일은 같은 UI 사전을 씁니다. 이 페이지에서 플레이리스트 가져오기, 검색, 음원 대체, 언어와 다운로드를 한번에 확인하고 간체 / 번체 / 영어 / 한국어를 바로 바꿀 수 있습니다.",
   "pwa.readonly": "읽기 전용: 로그인, 재생, 서버 기록이 없습니다. 검색과 플레이리스트 가져오기, 감상은 데스크톱 또는 모바일 앱에서 합니다.",
@@ -107,7 +107,7 @@ export const KO: PwaDict = {
   "pwa.cta.release": "GitHub Release",
   "pwa.cta.home": "lain42 홈으로",
   "pwa.link.downloads": "다운로드 센터",
-  "pwa.link.guideMeta": "16개 섹션 · v0.2.62",
+  "pwa.link.guideMeta": "16개 섹션 · v0.2.67",
   "pwa.link.guide": "Lyco Music 사용 안내",
   "pwa.link.release": "최신 릴리스와 11개 빌드 파일",
   "pwa.footer": "Lyco Music · 로컬 우선 · 선택적 멤버십과 동기화 · Apache-2.0 · 읽기 전용 페이지, 온라인 재생 없음",

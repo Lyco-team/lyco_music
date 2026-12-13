@@ -90,6 +90,11 @@ patch(
   `CURRENT_PROJECT_VERSION = ${code};`,
 )
 
+/* Keep the offline cache and translated PWA captions in lockstep. */
+patch('web/lyco-music-pwa/sw.js', /lyco-pwa-\d+\.\d+\.\d+/, `lyco-pwa-${version}`)
+patch('web/lyco-music-pwa/src/app.ts', /const VERSION = "[^"]+"/, `const VERSION = "${version}"`)
+patch('web/lyco-music-pwa/src/copy.ts', /("pwa\.(?:eyebrow|link\.guideMeta)": "[^"]*?v)\d+\.\d+\.\d+/g, `$1${version}`)
+
 console.log(`版本号 -> ${version}（build ${code}）`)
 for (const rel of touched) console.log('  · ' + rel)
 

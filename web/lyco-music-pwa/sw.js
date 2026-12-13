@@ -1,4 +1,4 @@
-const CACHE = "lyco-pwa-0.2.62-r2";
+const CACHE = "lyco-pwa-0.2.67-r2";
 const ASSETS = [
   "/lyco-music/",
   "/lyco-music/index.html",
