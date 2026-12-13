@@ -15,6 +15,10 @@ import {
   createFetchHttp,
   createWebStorage,
   setPlatform,
+  defaultGetMusicUrl,
+  setMusicUrlProvider,
+  installAuSource,
+  installItSource,
   installKgSource,
   installKwSource,
   installLocalSource,
@@ -26,6 +30,9 @@ import {
   type HttpAdapter,
   type HttpRequestOptions,
   type HttpResponse,
+  type MusicItem,
+  type MusicUrlInfo,
+  type Quality,
   type SourceId,
   APP_VERSION,
 } from '@lxmn/core'
@@ -80,16 +87,47 @@ function createDesktopHttp(): HttpAdapter {
 
 let done = false
 
-/** 内核里已经移植完成的音源 */
+/** 内核里已经移植完成的音源（含公开授权 Audius 与官方 30 秒 Apple 试听兜底） */
 const BUILTIN: { id: SourceId; install: () => void }[] = [
   { id: 'wy', install: installWySource },
   { id: 'kw', install: installKwSource },
   { id: 'mg', install: installMgSource },
   { id: 'kg', install: installKgSource },
+  { id: 'au', install: installAuSource },
+  { id: 'it', install: installItSource },
   // 本地音乐：不发网络请求，但要走同一个 MusicSource 接口，
   // 这样播放器不需要为本地歌写分支
   { id: 'local', install: installLocalSource },
 ]
+
+/**
+ * 网页端网易云国内解析补救：
+ * Cloudflare 边缘节点走 /api/px 访问网易云 eapi 时，部分国内正版免费曲目会因海外出口 IP
+ * 返回 code:404（如《打上花火》《屋顶》）。此时回落到本站同源 /api/play?key=wy:<id>
+ * （走国内官方 outer/url 节点，严格遵守网易云 VIP/版权边界，不绕过任何付费墙）。
+ */
+async function tryDomesticWyPlay(songInfo: MusicItem): Promise<MusicUrlInfo | null> {
+  if (typeof fetch !== 'function' || typeof location === 'undefined') return null
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return null
+  const id = String(songInfo.songmid ?? songInfo.id ?? '').trim()
+  if (!/^\d+$/.test(id)) return null
+  try {
+    const res = await fetch(`/api/play?key=${encodeURIComponent('wy:' + id)}`, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { ok?: boolean; url?: string; mime?: string }
+    if (!data?.ok || typeof data.url !== 'string' || !/^https?:\/\//i.test(data.url)) return null
+    return {
+      url: data.url.replace(/^http:\/\//i, 'https://'),
+      quality: '128k',
+      type: data.mime?.includes('mp4') ? 'm4a' : 'mp3',
+    }
+  } catch {
+    return null
+  }
+}
 
 export function ensureDesktopPlatform(): void {
   if (done) return
@@ -105,6 +143,22 @@ export function ensureDesktopPlatform(): void {
 
   for (const s of BUILTIN) {
     if (!hasSource(s.id)) s.install()
+  }
+
+  // 仅在网页环境（无 Electron 原生桥）注入同源国内网易云补救，防止海外边缘出口误判免费曲目不可播
+  if (!nativeBridge()?.request) {
+    setMusicUrlProvider(async (songInfo: MusicItem, quality: Quality): Promise<MusicUrlInfo> => {
+      try {
+        const direct = await defaultGetMusicUrl(songInfo, quality)
+        if (!direct.isPreview) return direct
+        const domestic = await tryDomesticWyPlay(songInfo)
+        return domestic ?? direct
+      } catch (err) {
+        const domestic = await tryDomesticWyPlay(songInfo)
+        if (domestic) return domestic
+        throw err
+      }
+    })
   }
 
   // 诊断入口：音源报错以前会被 player.search 静默吞掉，界面只表现为「某个源没结果」。

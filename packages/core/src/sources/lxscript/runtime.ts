@@ -54,52 +54,67 @@ interface Runtime {
   handler: ((args: { source: LxSourceId; action: string; info: { type: Quality; musicInfo: LxMusicInfo } }) => Promise<string>) | null
 }
 
-/** 脚本里 request 回调的形态（needle 风格） */
+/** 脚本里 request 回调的形态（对齐 lx-music-desktop preload.js / mobile userApi.ts） */
 type LxRequestCallback = (
   err: Error | null,
-  resp: { statusCode: number; body: unknown; headers?: Record<string, string> } | null,
+  resp: {
+    statusCode: number
+    statusMessage?: string
+    body: unknown
+    raw?: Uint8Array
+    headers?: Record<string, string>
+  } | null,
   body?: unknown,
 ) => void
 
 /**
  * 把脚本的 request(url, options, callback) 映射到平台层 http.request。
- * 回调里 body 需要是**已解析**的对象（脚本普遍直接读 resp.body.xxx）。
+ * 回调里 body 需要是**已解析**的对象（脚本普遍直接读 resp.body.xxx），
+ * 并按 lx-music 官方契约返回取消句柄 cancel()。
  */
 function makeRequest() {
   return function request(
     url: string,
-    options: { method?: string; headers?: Record<string, string>; body?: unknown; form?: unknown; timeout?: number } | null,
+    options: {
+      method?: string
+      headers?: Record<string, string>
+      body?: unknown
+      form?: unknown
+      formData?: unknown
+      timeout?: number
+      response_timeout?: number
+    } | null,
     callback: LxRequestCallback,
-  ) {
+  ): () => void {
     const { http } = getPlatform()
-    // 调试探针：经环境变量开关（RN 无 process，改用可选全局）
+    let canceled = false
     if ((globalThis as { LXMN_TRACE?: boolean }).LXMN_TRACE) console.log('[lx-request]', url.slice(0, 80), JSON.stringify(options)?.slice(0, 300))
     const method = (options?.method ?? 'GET').toUpperCase() as 'GET' | 'POST' | 'PUT' | 'DELETE' | 'HEAD'
     let body: string | undefined
-    // lx 脚本的 headers 可能是 Record 或 [["k","v"],...] 键值对数组（lx-music 约定），统一摊平
     const rawHeaders = options?.headers as unknown
     const headerPairs: [string, string][] = Array.isArray(rawHeaders)
       ? (rawHeaders as unknown[]).flatMap((h) =>
           Array.isArray(h) && h.length >= 2 ? [[String(h[0]), String(h[1])] as [string, string]] : [])
       : Object.entries((rawHeaders ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)] as [string, string])
-    // 部分脚本会把数组 JSON.stringify 后塞进 header 值（含换行），fetch 会拒收；
-    // 宽容处理：去掉控制字符，保证请求能发出去。
     const headers: Record<string, string> = Object.fromEntries(
       headerPairs.map(([k, v]) => [k.replace(/[\r\n\t ]+/g, ' ').trim(), v.replace(/[\r\n\t]+/g, ' ').trim()]),
     )
-    if (options?.form) {
-      body = typeof options.form === 'string'
-        ? options.form
-        : new URLSearchParams(options.form as Record<string, string>).toString()
+    const formPayload = options?.form ?? options?.formData
+    if (formPayload) {
+      body = typeof formPayload === 'string'
+        ? formPayload
+        : new URLSearchParams(formPayload as Record<string, string>).toString()
       headers['Content-Type'] ??= 'application/x-www-form-urlencoded'
     } else if (options?.body !== undefined && options.body !== null) {
       body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
       headers['Content-Type'] ??= 'application/json'
     }
 
+    const reqTimeout = Math.min(options?.timeout ?? options?.response_timeout ?? 20000, 60000)
     void http
-      .request({ url, method, headers, body, timeout: Math.min(options?.timeout ?? 20000, 60000) })
-      .then((res: { statusCode: number; body: string; headers: Record<string, string | string[] | undefined> }) => {
+      .request({ url, method, headers, body, timeout: reqTimeout })
+      .then((res: { statusCode: number; body: string; raw?: Uint8Array; headers: Record<string, string | string[] | undefined> }) => {
+        if (canceled) return
         let parsed: unknown = res.body
         try { parsed = JSON.parse(res.body) } catch { /* 保持原样 */ }
         const flat: Record<string, string> = {}
@@ -107,11 +122,20 @@ function makeRequest() {
           if (typeof v === 'string') flat[k] = v
           else if (Array.isArray(v)) flat[k] = v.join(', ')
         }
-        callback(null, { statusCode: res.statusCode, body: parsed, headers: flat }, parsed)
+        callback(
+          null,
+          { statusCode: res.statusCode, statusMessage: res.statusCode === 200 ? 'OK' : '', body: parsed, raw: res.raw, headers: flat },
+          parsed,
+        )
       })
       .catch((e: unknown) => {
-        callback(e instanceof Error ? e : new Error(String(e)), null)
+        if (canceled) return
+        callback(e instanceof Error ? e : new Error(String(e)), null, null)
       })
+
+    return () => {
+      canceled = true
+    }
   }
 }
 

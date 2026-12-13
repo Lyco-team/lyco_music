@@ -161,21 +161,56 @@ async function fillDurations(list: MusicItem[]): Promise<void> {
  * 是音频就返回地址（播放器随后自己拉全量），不是就抛错让上层换源。
  * 代价是一次极小的请求，换来的是「放不出来能自动换源」。
  */
+/** 按请求音质逐档降级（高音质受限时自动回落标准 128k PQ/LQ） */
+function mgToneChain(quality: Quality): Array<{ toneFlag: string; quality: Quality; type: string }> {
+  if (quality === 'flac24bit') {
+    return [
+      { toneFlag: 'ZQ24', quality: 'flac24bit', type: 'flac' },
+      { toneFlag: 'SQ', quality: 'flac', type: 'flac' },
+      { toneFlag: 'HQ', quality: '320k', type: 'mp3' },
+      { toneFlag: 'PQ', quality: '128k', type: 'mp3' },
+      { toneFlag: 'LQ', quality: '128k', type: 'mp3' },
+    ]
+  }
+  if (quality === 'flac') {
+    return [
+      { toneFlag: 'SQ', quality: 'flac', type: 'flac' },
+      { toneFlag: 'HQ', quality: '320k', type: 'mp3' },
+      { toneFlag: 'PQ', quality: '128k', type: 'mp3' },
+      { toneFlag: 'LQ', quality: '128k', type: 'mp3' },
+    ]
+  }
+  if (quality === '320k') {
+    return [
+      { toneFlag: 'HQ', quality: '320k', type: 'mp3' },
+      { toneFlag: 'PQ', quality: '128k', type: 'mp3' },
+      { toneFlag: 'LQ', quality: '128k', type: 'mp3' },
+    ]
+  }
+  return [
+    { toneFlag: 'LQ', quality: '128k', type: 'mp3' },
+    { toneFlag: 'PQ', quality: '128k', type: 'mp3' },
+  ]
+}
+
 async function getMusicUrl(songInfo: MusicItem, quality: Quality): Promise<MusicUrlInfo> {
   const contentId = String(songInfo.contentId ?? '')
   const copyrightId = String(songInfo.copyrightId ?? '')
   if (!contentId) throw new Error('[lxmn/mg] 缺少 contentId，无法取流')
   if (!copyrightId) throw new Error('[lxmn/mg] 缺少 copyrightId，无法取流')
 
-  const toneFlag = quality === 'flac24bit' ? 'ZQ24'
-    : quality === 'flac' ? 'SQ'
-      : quality === '320k' ? 'HQ' : 'LQ'
-
-  const url = `${LISTEN_API}?toneFlag=${toneFlag}&netType=00&userId=&ua=Android_migu&version=5.0.1`
-    + `&copyrightId=${copyrightId}&contentId=${contentId}&resourceType=2&channel=0`
-
-  await assertPlayable(url)
-  return { url, quality, type: 'mp3' }
+  let lastErr: unknown = null
+  for (const step of mgToneChain(quality)) {
+    const url = `${LISTEN_API}?toneFlag=${step.toneFlag}&netType=00&userId=&ua=Android_migu&version=5.0.1`
+      + `&copyrightId=${copyrightId}&contentId=${contentId}&resourceType=2&channel=0`
+    try {
+      await assertPlayable(url)
+      return { url, quality: step.quality, type: step.type }
+    } catch (e) {
+      lastErr = e
+    }
+  }
+  throw lastErr ?? new Error('[lxmn/mg] 该歌曲暂无可播放地址（版权受限或接口未返回音频）')
 }
 
 /** 音频文件头：ID3 / MPEG 同步字 / FLAC / OggS / ftyp */

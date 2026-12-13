@@ -40,7 +40,7 @@ const error = ref('')
 const list = ref<MusicItem[]>([])
 const total = ref(0)
 const SOURCE_LABELS: Record<string, string> = {
-  wy: '网易云', kw: '酷我', kg: '酷狗', mg: '咪咕',
+  wy: '网易云', kw: '酷我', kg: '酷狗', mg: '咪咕', au: 'Audius', it: 'Apple 试听',
 }
 
 

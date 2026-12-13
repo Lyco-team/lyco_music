@@ -9,9 +9,9 @@
  */
 import type { MusicItem, SourceId } from './types'
 
-const ALLOWED_SOURCES = new Set<string>(['wy', 'kw', 'kg', 'mg', 'tx', 'bd', 'xm'])
+const ALLOWED_SOURCES = new Set<string>(['wy', 'kw', 'kg', 'mg', 'tx', 'bd', 'xm', 'au', 'it'])
 const CANONICAL_ID_RE = /^[A-Za-z0-9_-]{1,80}$/
-const FULL_KEY_RE = /^(wy|kw|kg|mg|tx|bd|xm):([A-Za-z0-9_-]{1,80})$/
+const FULL_KEY_RE = /^(wy|kw|kg|mg|tx|bd|xm|au|it):([A-Za-z0-9_-]{1,80})$/
 
 export interface ParsedCommentTrackId {
   source: Exclude<SourceId, 'local'>

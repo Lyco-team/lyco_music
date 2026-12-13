@@ -10,16 +10,21 @@
  */
 import { computed, reactive, readonly, watch } from 'vue'
 import {
+  FallbackError,
+  PREVIEW_ONLY_SOURCES,
   getSource,
   hasSource,
   listSources,
   qualityOrder,
   intervalSeconds,
   isTrialClip,
+  sourceDisplayName,
+  summarizeSourceError,
   TRIAL_EXHAUSTED_MESSAGE,
   trackKey,
   type MusicItem,
   type Quality,
+  type SourceAttempt,
   type SourceId,
 } from '@lxmn/core'
 import { library } from './sync'
@@ -57,6 +62,16 @@ export interface PlayerState {
   url: string
   /** 实际在播的曲目：串源后可能与队列里的那条不同 */
   playingItem: MusicItem | null
+  /** 实际播放音源 ID（如自动回退或手动选源后的真实来源） */
+  actualSource: SourceId | null
+  /** 实际播放音源中文展示名 */
+  actualSourceLabel: string
+  /** 是否发生了跨源切换（自动回退或手动换源） */
+  sourceSwitched: boolean
+  /** 用户手动指定的音源（null 表示自动回退模式） */
+  manualSource: SourceId | null
+  /** 本曲最近一次取流的逐源尝试与失败原因记录 */
+  sourceAttempts: SourceAttempt[]
   /** 播放模式（点底栏那个循环图标切换，以前它点了没反应就是缺这个） */
   mode: PlayMode
   /** 桌面歌词浮层是否展开（底栏「词」按钮和 L 快捷键共用） */
@@ -106,6 +121,11 @@ const state = reactive<PlayerState>({
   picUrl: '',
   url: '',
   playingItem: null,
+  actualSource: null,
+  actualSourceLabel: '',
+  sourceSwitched: false,
+  manualSource: null,
+  sourceAttempts: [],
   mode: 'loop',
   lyricOpen: false,
   volumeBeforeMute: 0.7,
@@ -324,57 +344,76 @@ const MAX_STREAM_RETRY = 2
 let streamAttempt = 0
 
 /**
+ * 切歌/选源/重试的世代号：
+ * 异步取流可能持续数秒，若期间用户切歌，旧取流回调必须立即丢弃，
+ * 绝不能覆盖当前曲目的音频地址或状态（修复旧歌串播与 stale playingItem 复用 bug）。
+ */
+let playToken = 0
+
+/**
  * 本轮播放里「地址取到了但放不出来」的音源。
- *
- * 重试时把它们从串源候选里剔掉，否则三级阶梯会连着三次踩同一个坏地址 ——
- * 酷我的占位音频、酷狗限流后的 403 都属于这种「每次都一样坏」的情况。
  */
 const badSources = new Set<SourceId>()
 
+/** 合并逐源诊断记录（同 source 保留最新结果） */
+function mergeAttempts(base: SourceAttempt[], incoming: SourceAttempt[]): SourceAttempt[] {
+  const bySource = new Map<SourceId, SourceAttempt>()
+  for (const a of base) bySource.set(a.source, a)
+  for (const a of incoming) bySource.set(a.source, a)
+  return [...bySource.values()]
+}
+
 /**
  * 取流并交给宿主播放。
- *
- * 内核的 getMusicUrl 已经内置降档回退（高音质被锁时自动往低试），
- * 这里负责把最终结果交给 <audio>，并处理「地址拿到了但打不开」。
- *
- * 三级阶梯（全程静默，用户只看到「在加载」）：
- *   0. 正常取流（原源 -> 脚本池 -> 跨源，fallback 内部已经串好）
- *   1. 原源重取一次 —— 地址过期是最常见的原因，重取就是换一张新签名
- *   2. 排除原源，直接跨源 —— 这个源确实放不了这首歌
  */
-async function resolveAndPlay(item: MusicItem, from = 0): Promise<void> {
+async function resolveAndPlay(
+  item: MusicItem,
+  from = 0,
+  opts: { allowCrossSource?: boolean; token?: number; queueItem?: MusicItem } = {},
+): Promise<void> {
+  const token = opts.token ?? playToken
+  const allowCrossSource = opts.allowCrossSource !== false
+  const queueItem = opts.queueItem ?? current.value ?? item
   state.loading = true
   state.error = ''
   state.url = ''
   state.isPreview = false
   state.previewNote = ''
   let lastErr: unknown = null
+  let collectedAttempts: SourceAttempt[] = []
 
   for (let attempt = from; attempt <= MAX_STREAM_RETRY; attempt++) {
+    if (token !== playToken) return
     streamAttempt = attempt
     let deliveredToAudio = false
+    let attemptedPlayItem: MusicItem | null = null
     try {
-      // 第 2 级才排除原源，且显式标明 excludeReason='failed'，绝不伪造成「只拿到试听片段」
-      const exclude = attempt >= MAX_STREAM_RETRY ? item.source : undefined
+      const exclude = allowCrossSource && attempt >= MAX_STREAM_RETRY ? item.source : undefined
       const outcome = await resolveWithFallback(item, state.quality, {
+        allowCrossSource,
         exclude,
         excludeReason: exclude ? 'failed' : undefined,
         avoid: [...badSources],
       })
+      if (token !== playToken) return
+      collectedAttempts = mergeAttempts(collectedAttempts, outcome.attempts)
+      state.sourceAttempts = collectedAttempts
+
       const info = outcome.info
-      state.url = info.url
-      // 实际拿到的音质可能与请求的不同（降档了），如实回填
-      state.quality = info.quality
-      // 串源后封面/歌词都跟着实际播放的那条走，
-      // 否则会出现「听着酷狗的歌、显示网易的封面」。
       const played = outcome.switched ? outcome.item : item
+      attemptedPlayItem = played
+      state.url = info.url
+      state.quality = info.quality
       state.playingItem = played
+      state.actualSource = played.source
+      state.actualSourceLabel = sourceDisplayName(played.source)
+      state.sourceSwitched = played.source !== queueItem.source
       if (!state.picUrl && played.picUrl) state.picUrl = played.picUrl
       deliveredToAudio = true
       if (playUrl) await playUrl(info.url)
+      if (token !== playToken) return
       state.playing = true
       if (info.isPreview) {
-        // 平台明确返回合法试听片段且已遍历其他源无完整版：允许点播并明确标注
         state.isPreview = true
         state.previewNote = info.previewReason || '当前仅播放平台试听片段，完整版需对应平台会员或授权'
         state.trialRetried = true
@@ -383,31 +422,39 @@ async function resolveAndPlay(item: MusicItem, from = 0): Promise<void> {
         state.previewNote = ''
       }
       streamAttempt = 0
-      // 播放记录：只有真的拿到流才记，避免把取流失败的歌也算进「最近播放」。
-      // 失败不影响播放本身。
       void library.recordPlay(played).catch(() => undefined)
       state.loading = false
       return
     } catch (e) {
+      if (token !== playToken) return
       lastErr = e
+      if (e instanceof FallbackError) {
+        collectedAttempts = mergeAttempts(collectedAttempts, e.attempts)
+        state.sourceAttempts = collectedAttempts
+      }
       state.url = ''
       state.isPreview = false
       state.previewNote = ''
-      // 只有真正把地址交给 <audio> 后播放失败才记入 badSources 并进入重试阶梯；
-      // 取流阶段 resolveWithFallback 已经尝试过原源、脚本池及全部候选平台，
-      // 再重复整轮搜索 3 次只会徒增 20 秒卡顿并触发酷狗频控。
-      if (deliveredToAudio && state.playingItem) {
-        badSources.add(state.playingItem.source)
+      if (deliveredToAudio && attemptedPlayItem) {
+        badSources.add(attemptedPlayItem.source)
+        collectedAttempts = mergeAttempts(collectedAttempts, [{
+          source: attemptedPlayItem.source,
+          label: sourceDisplayName(attemptedPlayItem.source),
+          status: 'failed',
+          reason: `音频流加载失败（${summarizeSourceError(e)}）`,
+        }])
+        state.sourceAttempts = collectedAttempts
       }
       if (!deliveredToAudio || !isRetriablePlayError(e)) break
-      // 换源要重搜，稍微等一下，别把几个音源的接口一起打爆
       if (attempt < MAX_STREAM_RETRY) await new Promise(r => setTimeout(r, 260))
     }
   }
 
-  // 彻底失败：必须把声音停掉。
-  // 只置 state.playing = false 是不够的 —— <audio> 不知道这件事，
-  // 上一首会继续唱，用户以为「新歌在加载」，其实听到的是旧歌。
+  if (token !== playToken) return
+  state.playingItem = null
+  state.actualSource = null
+  state.actualSourceLabel = ''
+  state.sourceSwitched = false
   state.error = describePlayError(lastErr)
   stopPlayback()
   state.loading = false
@@ -415,9 +462,6 @@ async function resolveAndPlay(item: MusicItem, from = 0): Promise<void> {
 
 /**
  * 拿一条「现在就能用」的流地址，用于下载这类不进播放器的场景。
- *
- * 不直接读 state.url 是因为它可能是几分钟前取的、签名已经过期；
- * 也不复用 resolveAndPlay 是因为下载不该顺手把歌播起来。
  */
 async function ensureStreamUrl(): Promise<string> {
   const item = state.playingItem ?? current.value
@@ -428,21 +472,23 @@ async function ensureStreamUrl(): Promise<string> {
 
 /**
  * 播放中途失败时的自愈入口（AudioHost 的 @error 和加载看门狗都调它）。
- *
- * 和 resolveAndPlay 的区别：这时地址已经设给 <audio> 了，属于「播到一半断了」
- * 或「迟迟加载不出来」，所以从第 1 级（原源重取）接着往下走，不重头来。
+ * 必须以 current.value 为目标，绝不复用上一首残留的 playingItem。
  */
 async function recoverStreamError(): Promise<void> {
-  const item = state.playingItem ?? current.value
+  const item = current.value
   if (!item) return
-  // 已经在重试链里就别插队，否则会和正在跑的那次互相覆盖 url
   if (state.loading) return
-  await resolveAndPlay(item, Math.max(1, streamAttempt))
+  if (state.playingItem) badSources.add(state.playingItem.source)
+  const from = state.url ? Math.max(1, streamAttempt) : 0
+  await resolveAndPlay(item, from, {
+    allowCrossSource: state.manualSource === null,
+    token: playToken,
+    queueItem: item,
+  })
 }
 
 /** 时长工具与试听判定都放在内核（纯函数，可被单测覆盖） */
 function looksLikeTrialClip(duration: number): boolean {
-  // 串源后 playingItem 可能来自搜索结果、没有时长字段，回落到队列里那条的时长
   const expected = Math.max(
     intervalSeconds(state.playingItem?.interval),
     intervalSeconds(current.value?.interval),
@@ -459,42 +505,65 @@ function looksLikeTrialClip(duration: number): boolean {
 async function retryAfterTrialClip(): Promise<void> {
   if (state.trialRetried) return
   const item = state.playingItem ?? current.value
-  if (!item) return
+  const queueItem = current.value ?? item
+  if (!item || !queueItem) return
+  if (state.manualSource !== null) {
+    state.trialRetried = true
+    state.isPreview = true
+    state.previewNote = state.previewNote || '当前仅播放平台试听片段，完整版需对应平台会员或授权'
+    return
+  }
+  const token = playToken
   state.trialRetried = true
   const previewSnapshot = {
     url: state.url,
     quality: state.quality,
     playingItem: item,
+    actualSource: state.actualSource,
+    actualSourceLabel: state.actualSourceLabel,
+    sourceSwitched: state.sourceSwitched,
     picUrl: state.picUrl,
   }
   try {
-    const outcome = await resolveWithFallback(item, state.quality, {
+    const outcome = await resolveWithFallback(queueItem, state.quality, {
       exclude: item.source,
       excludeReason: 'trial',
-      avoid: [...badSources],
+      avoid: [...badSources, item.source],
     })
+    if (token !== playToken) return
+    state.sourceAttempts = mergeAttempts(state.sourceAttempts, outcome.attempts)
     if (outcome.info.isPreview) {
-      // 其他源也只有试听：保留当前正在播放的合法试听并明确标注
       state.isPreview = true
       state.previewNote = '当前仅播放平台试听片段，完整版需对应平台会员或授权'
       state.error = ''
       return
     }
+    const played = outcome.switched ? outcome.item : queueItem
     state.url = outcome.info.url
     state.quality = outcome.info.quality
-    state.playingItem = outcome.switched ? outcome.item : item
-    if (state.playingItem.picUrl) state.picUrl = state.playingItem.picUrl
+    state.playingItem = played
+    state.actualSource = played.source
+    state.actualSourceLabel = sourceDisplayName(played.source)
+    state.sourceSwitched = played.source !== queueItem.source
+    if (played.picUrl) state.picUrl = played.picUrl
     if (playUrl) await playUrl(outcome.info.url)
+    if (token !== playToken) return
     state.playing = true
     state.isPreview = false
     state.previewNote = ''
     state.error = ''
-  } catch {
-    // 无完整版但当前已有合法试听流：保留可点播并明确标注，不强制停播
+  } catch (e) {
+    if (token !== playToken) return
+    if (e instanceof FallbackError) {
+      state.sourceAttempts = mergeAttempts(state.sourceAttempts, e.attempts)
+    }
     if (previewSnapshot.url) {
       state.url = previewSnapshot.url
       state.quality = previewSnapshot.quality
       state.playingItem = previewSnapshot.playingItem
+      state.actualSource = previewSnapshot.actualSource
+      state.actualSourceLabel = previewSnapshot.actualSourceLabel
+      state.sourceSwitched = previewSnapshot.sourceSwitched
       state.picUrl = previewSnapshot.picUrl
       state.isPreview = true
       state.previewNote = '当前仅播放平台试听片段，完整版需对应平台会员或授权'
@@ -660,8 +729,10 @@ export function usePlayer() {
     const kw = keyword.trim()
     if (!kw) return { list: [], total: 0, page, limit, source: 'wy' as const }
 
-    // 只挑真正实现了搜索的音源（有些音源只有榜单/歌单）
-    const ids = listSources().filter(id => hasSource(id) && Boolean(getSource(id).musicSearch))
+    // 仅搜索完整曲库音源（排除仅提供 30s 试听的公开兜底源，避免把试听混入搜索主列表）
+    const ids = listSources().filter(
+      id => hasSource(id) && Boolean(getSource(id).musicSearch) && !PREVIEW_ONLY_SOURCES.has(id),
+    )
     if (!ids.length) throw new Error('当前没有可用的音源')
 
     const results = await Promise.all(
@@ -706,21 +777,30 @@ export function usePlayer() {
         state.index = state.queue.length - 1
       }
     }
+    const token = ++playToken
     state.currentTime = 0
     state.duration = 0
     state.trialRetried = false
     state.isPreview = false
     state.previewNote = ''
+    state.playingItem = null
+    state.actualSource = null
+    state.actualSourceLabel = ''
+    state.sourceSwitched = false
+    state.manualSource = null
+    state.sourceAttempts = []
     streamAttempt = 0
     badSources.clear()
-    // 先把上一首停掉再取流。
-    // 取流要几百毫秒到几秒，这期间若还放着旧歌，用户听到的就是
-    // 「点了新歌，耳朵里还是上一首」—— 加载失败时更是永远停不下来。
     stopPlayback()
-    // 上次听到哪就从哪接着播（2.8）。放在 resolveAndPlay 之前，
-    // 由 AudioHost 在 loadedmetadata 时消费 —— 那时 seek 才是确定的。
     pendingResume = resumeAt(item)
-    await Promise.all([resolveAndPlay(item), loadLyric(item), loadPic(item)])
+    await resolveAndPlay(item, 0, { token, allowCrossSource: true, queueItem: item })
+    if (token !== playToken) return
+    if (!state.error) {
+      void loadLyric(item)
+      void loadPic(item)
+    } else {
+      state.lyricLoading = false
+    }
   }
 
   /**
@@ -888,15 +968,148 @@ export function usePlayer() {
     if (seekHandler) seekHandler(t)
   }
 
+  /**
+   * 手动选源 / 恢复自动回退。
+   */
+  async function selectSource(target: SourceId | 'auto'): Promise<{ ok: boolean; message: string; isPreview?: boolean }> {
+    const queueItem = current.value
+    if (!queueItem) return { ok: false, message: '当前没有播放歌曲' }
+    if (queueItem.source === 'local') return { ok: false, message: '本地歌曲不支持切换在线音源' }
+
+    if (target === 'auto') {
+      const token = ++playToken
+      state.manualSource = null
+      state.trialRetried = false
+      streamAttempt = 0
+      badSources.clear()
+      stopPlayback()
+      await resolveAndPlay(queueItem, 0, { token, allowCrossSource: true, queueItem })
+      if (token !== playToken) return { ok: false, message: '已切换曲目' }
+      if (!state.error) {
+        void loadLyric(queueItem)
+        void loadPic(queueItem)
+        const label = state.actualSourceLabel || sourceDisplayName(queueItem.source)
+        return {
+          ok: true,
+          isPreview: state.isPreview,
+          message: state.isPreview ? `自动回退：已切换至 ${label}（试听）` : `自动回退：正在使用 ${label}`,
+        }
+      }
+      return { ok: false, message: state.error }
+    }
+
+    if (!hasSource(target)) {
+      return { ok: false, message: `${sourceDisplayName(target)} 暂不可用` }
+    }
+
+    const label = sourceDisplayName(target)
+    const candidate = queueItem.source === target ? queueItem : await findSameSong(queueItem, target)
+    if (!candidate) {
+      state.sourceAttempts = mergeAttempts(state.sourceAttempts, [{
+        source: target,
+        label,
+        status: 'failed',
+        reason: '未找到同录音正版匹配',
+      }])
+      return { ok: false, message: `${label} 未找到同录音正版匹配` }
+    }
+
+    let outcome
+    try {
+      outcome = await resolveWithFallback(candidate, state.quality, { allowCrossSource: false })
+    } catch (e) {
+      if (e instanceof FallbackError) {
+        state.sourceAttempts = mergeAttempts(state.sourceAttempts, e.attempts)
+      } else {
+        state.sourceAttempts = mergeAttempts(state.sourceAttempts, [{
+          source: target,
+          label,
+          status: 'failed',
+          reason: summarizeSourceError(e),
+        }])
+      }
+      return { ok: false, message: `${label} 不可播放：${summarizeSourceError(e)}` }
+    }
+
+    const token = ++playToken
+    state.manualSource = target
+    state.trialRetried = false
+    state.error = ''
+    state.sourceAttempts = mergeAttempts(state.sourceAttempts, outcome.attempts)
+    state.url = outcome.info.url
+    state.quality = outcome.info.quality
+    state.playingItem = candidate
+    state.actualSource = candidate.source
+    state.actualSourceLabel = label
+    state.sourceSwitched = candidate.source !== queueItem.source
+    if (candidate.picUrl) state.picUrl = candidate.picUrl
+
+    try {
+      if (playUrl) await playUrl(outcome.info.url)
+      if (token !== playToken) return { ok: false, message: '已切换曲目' }
+      state.playing = true
+      if (outcome.info.isPreview) {
+        state.isPreview = true
+        state.previewNote = outcome.info.previewReason || '当前仅播放平台试听片段，完整版需对应平台会员或授权'
+        state.trialRetried = true
+      } else {
+        state.isPreview = false
+        state.previewNote = ''
+      }
+      void loadLyric(queueItem)
+      void loadPic(queueItem)
+      return {
+        ok: true,
+        isPreview: state.isPreview,
+        message: state.isPreview ? `已切换到 ${label}（试听）` : `已切换到 ${label}`,
+      }
+    } catch (e) {
+      if (token !== playToken) return { ok: false, message: '已切换曲目' }
+      state.sourceAttempts = mergeAttempts(state.sourceAttempts, [{
+        source: target,
+        label,
+        status: 'failed',
+        reason: `音频加载失败（${summarizeSourceError(e)}）`,
+      }])
+      const errMsg = describePlayError(e)
+      state.error = errMsg
+      stopPlayback()
+      return { ok: false, message: `${label} 加载失败：${errMsg}` }
+    }
+  }
+
   /** 切换音质后立刻用新音质重取当前曲目 */
   async function setQuality(q: Quality): Promise<void> {
     state.quality = q
     const item = current.value
     if (item) {
+      const token = ++playToken
       streamAttempt = 0
       state.trialRetried = false
-      await resolveAndPlay(item)
+      const target = state.manualSource && state.playingItem?.source === state.manualSource ? state.playingItem : item
+      await resolveAndPlay(target, 0, {
+        token,
+        allowCrossSource: state.manualSource === null,
+        queueItem: item,
+      })
     }
+  }
+
+  // 挂只读诊断视图到 __lxmn，供测试与排障核对实际音源与每源失败原因（不含任何私密凭据）
+  const diag = (globalThis as unknown as { __lxmn?: Record<string, unknown> }).__lxmn
+  if (diag) {
+    diag.playerState = () => ({
+      requestedKey: current.value ? `${current.value.source}:${current.value.songmid}` : null,
+      requestedSource: current.value?.source ?? null,
+      actualSource: state.actualSource,
+      actualSourceLabel: state.actualSourceLabel,
+      sourceSwitched: state.sourceSwitched,
+      manualSource: state.manualSource,
+      isPreview: state.isPreview,
+      previewNote: state.previewNote,
+      error: state.error,
+      attempts: state.sourceAttempts.map(a => ({ ...a })),
+    })
   }
 
   return {
@@ -904,7 +1117,7 @@ export function usePlayer() {
     current,
     availableSources,
     qualityOrder,
-    search, play, playSong, next, prev, toggle, seek, setQuality,
+    search, play, playSong, selectSource, next, prev, toggle, seek, setQuality,
     cycleMode, modeLabel, MODE_LABEL,
     shuffleQueue, clearResumePositions,
     toggleLyric, toggleMute,
@@ -912,14 +1125,20 @@ export function usePlayer() {
     recoverStreamError,
     /** 取一条当前可用的流地址（下载用，不触发播放） */
     ensureStreamUrl,
-    /** 用户手动「重试」：从头再走一遍取流阶梯 */
+    /** 用户手动「重试」：始终重试当前队列曲目，绝不复用上一首残留的 playingItem */
     retry: async () => {
-      const item = state.playingItem ?? current.value
-      if (!item) return
+      const queueItem = current.value
+      if (!queueItem) return
+      const token = ++playToken
       streamAttempt = 0
       state.trialRetried = false
       badSources.clear()
-      await resolveAndPlay(item, 0)
+      const target = state.manualSource && state.playingItem?.source === state.manualSource ? state.playingItem : queueItem
+      await resolveAndPlay(target, 0, {
+        token,
+        allowCrossSource: state.manualSource === null,
+        queueItem,
+      })
     },
     /** 组件回灌：<audio> 的进度/时长 */
     reportTime: (t: number) => {
