@@ -1,6 +1,6 @@
 # Lyco 本机歌曲匹配
 
-音乐站的 /tools/bili/ 和独立站都只需提供 public 里的静态文件。用户在搜索页输入歌名和歌手，或粘贴含 BV 号的链接。浏览器挑选视频并显示版本详情。选中视频的公开音轨由本机 yt-dlp 获取，FFmpeg 转换成 192 kbps MP3，网页通过 Blob 播放与保存。仅处理有权使用的内容。匹配结果可能是用户投稿，不能保证来自唱片公司。
+音乐站的 /tools/bili/ 和独立站都只需提供 public 里的静态文件。用户在搜索页输入歌名和歌手，或粘贴含 BV 号的链接。浏览器挑选视频并显示版本详情。选中视频的公开音轨由本机 yt-dlp 获取，FFmpeg 转换成 192 kbps MP3，支持 MediaSource 的网页可流式播放，转码完成后提供完整 MP3 保存。仅处理有权使用的内容。匹配结果可能是用户投稿，不能保证来自唱片公司。
 
 ## Linux 本机安装
 
@@ -18,7 +18,7 @@ systemctl --user enable --now lyco-bili.service
 
 ## 音乐站
 
-到 https://music.lilyco42.top/tools/bili/ 展开「本机设置与来源说明」，勾选自动匹配。选项只在该浏览器的音乐站生效。浏览器可能提示授予本地网络访问权限。普通播放用原有音源，自动换源失败后才请求本机客户端。曲目切换时取消旧请求，播放仍检查原账户权限。未开启本机选项的浏览器不请求本机服务。
+到 https://music.lilyco42.top/tools/bili/ 展开「本机设置与来源说明」，勾选自动匹配。选项只在该浏览器的音乐站生效。浏览器可能提示授予本地网络访问权限。默认仅在其他版本失败后请求本机。勾选「优先本机匹配」后，每次播放都先在本机搜索。支持 MediaSource 的浏览器可边转码边播放，其他浏览器等待完整 MP3。曲目切换时取消旧请求，播放仍检查原账户权限。未开启本机选项的浏览器不请求本机服务。
 
 本地文件批量转换继续使用浏览器解码与独立 Worker。public/lame.js 来自 @breezystack/lamejs 1.2.7 发布包 dist/lamejs.js，未修改，可单独替换。许可见 public/LICENSE-lame.txt。源码 https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7 。
 

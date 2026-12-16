@@ -421,6 +421,61 @@ async function resolveAndPlay(
   let lastErr: unknown = null
   let collectedAttempts: SourceAttempt[] = []
 
+  const canMatch = musicWeb && allowCrossSource && item.source !== 'local' && localMatchingEnabled()
+  const priority = canMatch && from === 0 && localStorage.getItem('lyco.match.priority') === 'yes'
+  async function tryLocal(): Promise<boolean> {
+    stopPlayback()
+    const job = new AbortController()
+    localJob = job
+    const timeout = setTimeout(() => job.abort(), 12000)
+    try {
+      const match = await matchRecording(queueItem, job.signal)
+      if (token !== playToken || localJob !== job) return true
+      if (match && !job.signal.aborted && playUrl) {
+        clearTimeout(timeout)
+        try { await access('play', queueItem, true) }
+        catch (error) {
+          if (token === playToken) { stopPlayback(); state.loading = false; state.error = String(error); toast(state.error) }
+          return true
+        }
+        if (token !== playToken || localJob !== job) return true
+        matchedUrl = URL.createObjectURL(match.blob)
+        state.url = matchedUrl
+        state.streamFormat = 'MP3 · 192 kbps'
+        state.playingItem = queueItem
+        state.actualSource = null
+        state.sourceSwitched = false
+        state.actualSourceLabel = '匹配版本'
+        state.isPreview = false
+        state.trialRetried = false
+        await playUrl(matchedUrl)
+        if (token !== playToken || localJob !== job) return true
+        streamAttempt = 0
+        state.playing = true
+        state.loading = false
+        void library.recordPlay(queueItem).catch(() => undefined)
+        return true
+      }
+    } catch (e) {
+      if (token !== playToken || localJob !== job) return true
+      if (e instanceof Error && e.name === 'NotAllowedError' && matchedUrl) {
+        state.playing = false
+        state.error = describePlayError(e)
+        state.loading = false
+        return true
+      }
+      stopPlayback()
+      state.playingItem = null
+      state.actualSourceLabel = ''
+      if (!(e instanceof TypeError)) lastErr = e
+    } finally {
+      clearTimeout(timeout)
+      if (localJob === job && !matchedUrl) { job.abort(); localJob = undefined }
+    }
+    return false
+  }
+  if (priority && await tryLocal()) return
+
   for (let attempt = from; attempt <= MAX_STREAM_RETRY; attempt++) {
     if (token !== playToken) return
     streamAttempt = attempt
@@ -511,47 +566,7 @@ async function resolveAndPlay(
   state.actualSourceLabel = ''
   state.sourceSwitched = false
   stopPlayback()
-  if (musicWeb && allowCrossSource && item.source !== 'local' && collectedAttempts.length && localMatchingEnabled()) {
-    const job = new AbortController()
-    localJob = job
-    const timeout = setTimeout(() => job.abort(), 185000)
-    try {
-      const match = await matchRecording(queueItem, job.signal)
-      if (token !== playToken || localJob !== job) return
-      if (match && !job.signal.aborted && playUrl) {
-        await access('play', queueItem, true)
-        if (token !== playToken || localJob !== job) return
-        matchedUrl = URL.createObjectURL(match.blob)
-        state.url = matchedUrl
-        state.streamFormat = 'MP3 · 192 kbps'
-        state.playingItem = queueItem
-        state.actualSourceLabel = '匹配版本'
-        state.isPreview = false
-        state.trialRetried = false
-        await playUrl(matchedUrl)
-        if (token !== playToken || localJob !== job) return
-        state.playing = true
-        state.loading = false
-        void library.recordPlay(queueItem).catch(() => undefined)
-        return
-      }
-    } catch (e) {
-      if (token !== playToken || localJob !== job) return
-      if (e instanceof Error && e.name === 'NotAllowedError' && matchedUrl) {
-        state.playing = false
-        state.error = describePlayError(e)
-        state.loading = false
-        return
-      }
-      stopPlayback()
-      state.playingItem = null
-      state.actualSourceLabel = ''
-      if (!(e instanceof TypeError)) lastErr = e
-    } finally {
-      clearTimeout(timeout)
-      if (localJob === job) localJob = undefined
-    }
-  }
+  if (canMatch && !priority && collectedAttempts.length && await tryLocal()) return
   state.error = describePlayError(lastErr)
   state.loading = false
 }

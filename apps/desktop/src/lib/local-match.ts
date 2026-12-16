@@ -1,3 +1,4 @@
+import {openMp3Stream} from '../../../../deploy/bili/public/stream.mjs'
 import {intervalSeconds,type MusicItem} from '@lxmn/core'
 import {rank} from '../../../../deploy/bili/public/match.mjs'
 
@@ -24,6 +25,8 @@ export async function matchRecording(item:MusicItem,signal:AbortSignal){
   for(const candidate of candidates.slice(0,2)){
     try{
       const r=await post('mp3',{id:candidate.id,authorized:true},signal)
+      const media=openMp3Stream(r,candidate.seconds,signal)
+      if(media)return {candidate,blob:media}
       const blob=await r.blob()
       if(blob.type==='audio/mpeg'&&blob.size>0)return {candidate,blob}
     }catch(e){if(signal.aborted)throw e}

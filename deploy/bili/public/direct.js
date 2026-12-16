@@ -1,16 +1,26 @@
+import {openMp3Stream} from './stream.mjs'
 import {rank,video,valid} from './match.mjs'
 const $=id=>document.getElementById(id),node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text})
 const time=v=>Math.floor(v.seconds/60)+':'+String(v.seconds%60).padStart(2,'0')
 const label=v=>v.display+' · '+time(v)
 $('auto').checked=localStorage.getItem('lyco.match.local')==='yes'
 $('auto').onchange=()=>localStorage.setItem('lyco.match.local',$('auto').checked?'yes':'no')
+$('priority').checked=$('auto').checked&&localStorage.getItem('lyco.match.priority')==='yes'
+$('priority').onchange=()=>{
+ if($('priority').checked){$('auto').checked=true;$('auto').onchange()}
+ localStorage.setItem('lyco.match.priority',$('priority').checked?'yes':'no')
+}
+$('auto').addEventListener('change',()=>{
+ if(!$('auto').checked){$('priority').checked=false;$('priority').onchange()}
+})
 const client='http://127.0.0.1:17643'
-let request,objectURL
+let request,objectURL,streamURL
 function reset(){
  request?.abort()
  request=new AbortController()
  $('help').hidden=true
  $('player').replaceChildren()
+ if(streamURL)URL.revokeObjectURL(streamURL)
  if(objectURL)URL.revokeObjectURL(objectURL)
  return request.signal
 }
@@ -35,16 +45,26 @@ async function convert(v){
  $('player').append(node('strong',label(v)),detail)
  $('status').textContent='已匹配，正在准备播放…'
  try{
-  const blob=await (await post('mp3',{id:v.id,authorized:true},signal)).blob()
+  const response=await post('mp3',{id:v.id,authorized:true},signal)
+  const audio=document.createElement('audio')
+  audio.controls=true
+  const media=openMp3Stream(response.clone(),v.seconds,signal)
+  if(media){
+    streamURL=URL.createObjectURL(media)
+    audio.src=streamURL
+    $('player').append(audio)
+    $('status').textContent='可播放 · 正在生成完整 MP3…'
+    void audio.play().catch(()=>{})
+  }
+  const blob=await response.blob()
   if(signal.aborted)return
   if(!blob.size||blob.type!=='audio/mpeg')throw Error('没有获取到有效 MP3')
   objectURL=URL.createObjectURL(blob)
-  const audio=document.createElement('audio')
-  audio.src=objectURL;audio.controls=true
+  if(!media){audio.src=objectURL;$('player').append(audio);void audio.play().catch(()=>{})}
   const save=node('a','下载 MP3 · '+(blob.size/1048576).toFixed(2)+' MB')
   save.download=v.display.replace(/[\\/:*?"<>|]/g,'_').slice(0,100)+'.mp3'
   save.href=objectURL
-  $('player').append(save,audio)
+  audio.before(save)
   $('status').textContent='匹配成功 · 可播放或保存'
  }catch(e){if(!signal.aborted)error(e)}
 }
