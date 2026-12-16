@@ -26,6 +26,10 @@ async function lookup(body,signal){
   const key=JSON.stringify([body.id,body.keyword])
   const hit=cached(searches,key)
   if(hit)return hit
+  if(valid(body.id)){
+    const video=known.find(v=>v.id===body.id)
+    if(video)return [{...video,bvid:video.id,duration:video.seconds,like:video.likes}]
+  }
   try{
     const rows=await search(body,signal)
     if(rows.length)remember(searches,key,rows,50)
@@ -36,7 +40,9 @@ async function lookup(body,signal){
     const words=typeof body.keyword==='string'?body.keyword.trim().split(/\s+/).map(compact).filter(Boolean):[]
     const rows=known.filter(v=>body.id?v.id===body.id:words.length&&words.every(word=>compact(v.title+' '+v.author).includes(word)))
     if(!rows.length)throw e
-    return rows.map(v=>({...v,bvid:v.id,duration:v.seconds,like:v.likes}))
+    const fallback=rows.map(v=>({...v,bvid:v.id,duration:v.seconds,like:v.likes}))
+    remember(searches,key,fallback,50)
+    return fallback
   }
 }
 async function search({id,keyword},signal){
@@ -62,7 +68,10 @@ async function mp3(id,signal,res){
   const options={signal:ctrl.signal,stdio:['pipe','pipe','ignore']}
   const source=spawn('yt-dlp',['--ignore-config','--no-playlist','--no-progress','--no-cache-dir','--max-filesize','100M','--match-filters','duration <= 1200','--retries','1','--socket-timeout','10','-f','bestaudio','-o','-','https://www.bilibili.com/video/'+id+'/'],options)
   const encoder=spawn('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','pipe','-i','pipe:0','-map','0:a:0','-t','1200','-vn','-map_metadata','-1','-c:a','libmp3lame','-b:a','192k','-ar','44100','-flush_packets','1','-f','mp3','pipe:1'],options)
+  // Bound retained memory independently of the 20-minute stream limit.
   const chunks=[]
+  const cacheLimit=12*1024*1024
+  let total=0
   try{
     const [a,b]=await Promise.all([
       once(source,'close'),once(encoder,'close'),
@@ -76,13 +85,15 @@ async function mp3(id,signal,res){
       },encoder.stdin,{signal:ctrl.signal}),
       (async()=>{
         for await(const chunk of encoder.stdout){
-          chunks.push(chunk)
+          total+=chunk.length
+          if(total<=cacheLimit)chunks.push(chunk)
+          else if(chunks.length)chunks.length=0
           if(!res.write(chunk))await once(res,'drain',{signal:ctrl.signal})
         }
       })()
     ])
-    if(a[0]!==0||b[0]!==0||!chunks.length)throw Error('转码失败')
-    remember(recent,id,Buffer.concat(chunks),2)
+    if(a[0]!==0||b[0]!==0||!total)throw Error('转码失败')
+    if(chunks.length)remember(recent,id,Buffer.concat(chunks,total),2)
     res.end()
   }finally{
     clearTimeout(timer)
