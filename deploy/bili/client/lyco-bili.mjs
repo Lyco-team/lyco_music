@@ -1,9 +1,9 @@
 import http from 'node:http'
-import {execFile} from 'node:child_process'
+import {spawn,execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {mkdtemp,rm,readFile,stat} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {readFile} from 'node:fs/promises'
+import {pipeline} from 'node:stream/promises'
+import {once} from 'node:events'
 const run=promisify(execFile)
 const host='127.0.0.1',port=17643
 const origins=new Set(['http://127.0.0.1:17643','https://music.lilyco42.top','https://bili.lilyco42.top'])
@@ -50,26 +50,52 @@ async function search({id,keyword},signal){
     bvid:v.bvid,title:v.title,author:v.author||v.owner?.name,duration:v.duration,like:v.like??v.stat?.like??0
   }))
 }
-async function mp3(id,signal){
+async function mp3(id,signal,res){
   const hit=cached(recent,id)
-  if(hit)return hit
-  const cwd=await mkdtemp(join(tmpdir(),'lyco-bili-'))
+  res.setHeader('Content-Type','audio/mpeg')
+  if(hit)return res.end(hit)
+  const ctrl=new AbortController()
+  const abort=()=>ctrl.abort()
+  signal.throwIfAborted()
+  signal.addEventListener('abort',abort,{once:true})
+  const timer=setTimeout(abort,100000)
+  const options={signal:ctrl.signal,stdio:['pipe','pipe','ignore']}
+  const source=spawn('yt-dlp',['--ignore-config','--no-playlist','--no-progress','--no-cache-dir','--max-filesize','100M','--match-filters','duration <= 1200','--retries','1','--socket-timeout','10','-f','bestaudio','-o','-','https://www.bilibili.com/video/'+id+'/'],options)
+  const encoder=spawn('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','pipe','-i','pipe:0','-map','0:a:0','-t','1200','-vn','-map_metadata','-1','-c:a','libmp3lame','-b:a','192k','-ar','44100','-flush_packets','1','-f','mp3','pipe:1'],options)
+  const chunks=[]
   try{
-    await run('yt-dlp',['--ignore-config','--no-playlist','--no-progress','--no-cache-dir','--no-part','--max-filesize','100M','--match-filters','duration <= 1200','--retries','1','--socket-timeout','15','-f','bestaudio','-o','track.m4a','https://www.bilibili.com/video/'+id+'/'],{cwd,signal,timeout:100000})
-    const {size}=await stat(join(cwd,'track.m4a'))
-    if(!size||size>104857600)throw Error('无音频或文件过大')
-    await run('ffmpeg',['-nostdin','-v','error','-protocol_whitelist','file','-i','track.m4a','-map','0:a:0','-t','1200','-vn','-map_metadata','-1','-c:a','libmp3lame','-b:a','192k','-ar','44100','result.mp3'],{cwd,signal,timeout:70000})
-    const data=await readFile(join(cwd,'result.mp3'))
-    remember(recent,id,data,2)
-    return data
-  }finally{await rm(cwd,{recursive:true,force:true})}
+    const [a,b]=await Promise.all([
+      once(source,'close'),once(encoder,'close'),
+      pipeline(source.stdout,async function* limit(input){
+        let bytes=0
+        for await(const chunk of input){
+          bytes+=chunk.length
+          if(bytes>104857600)throw Error('文件过大')
+          yield chunk
+        }
+      },encoder.stdin,{signal:ctrl.signal}),
+      (async()=>{
+        for await(const chunk of encoder.stdout){
+          chunks.push(chunk)
+          if(!res.write(chunk))await once(res,'drain',{signal:ctrl.signal})
+        }
+      })()
+    ])
+    if(a[0]!==0||b[0]!==0||!chunks.length)throw Error('转码失败')
+    remember(recent,id,Buffer.concat(chunks),2)
+    res.end()
+  }finally{
+    clearTimeout(timer)
+    signal.removeEventListener('abort',abort)
+    abort()
+  }
 }
 const server=http.createServer(async(req,res)=>{
   const origin=req.headers.origin
   if(req.headers.host!==host+':'+port){res.writeHead(403).end();return}
   if(req.method==='GET'){
-    const files=new Map([['/','index.html'],...['direct.js','match.mjs','lame.js','encode.js','LICENSE-lame.txt'].map(f=>['/'+f,f])])
-    const file=files.get(req.url)
+    const files=new Map([['/','index.html'],...['direct.js','stream.mjs','match.mjs','lame.js','encode.js','LICENSE-lame.txt'].map(f=>['/'+f,f])])
+    const file=files.get(req.url.split('?')[0])
     if(!file){res.writeHead(404).end();return}
     try{
       const data=await readFile(new URL('./public/'+file,import.meta.url))
@@ -103,11 +129,11 @@ const server=http.createServer(async(req,res)=>{
     if(busy)return json(409,{error:'本机正在转码，请稍后再试'})
     busy=true
     try{
-      const data=await mp3(body.id,ctrl.signal)
-      res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':data.length}).end(data)
+      await mp3(body.id,ctrl.signal,res)
     }finally{busy=false}
   }catch{
-    if(!res.destroyed)json(502,{error:req.url==='/search'?'未找到匹配歌曲，请稍后重试或粘贴链接':'没有可用的公开音轨，或超过 20 分钟、100 MB 限制'})
+    if(res.headersSent)res.destroy()
+    else if(!res.destroyed)json(502,{error:req.url==='/search'?'未找到匹配歌曲，请稍后重试或粘贴链接':'没有可用的公开音轨，或超过 20 分钟、100 MB 限制'})
   }
 })
 server.requestTimeout=15000

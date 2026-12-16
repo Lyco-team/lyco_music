@@ -6,9 +6,9 @@ audio{display:block;width:100%;margin:14px 0}#player a{display:inline-block;marg
 <section><h1>搜索歌曲</h1><p>输入歌名和歌手，自动匹配单曲，排除循环版、合集和短片。</p>
 <form><input id="title" aria-label="歌名或视频链接" required maxlength="2500" placeholder="歌名、BV 号或 B 站视频链接"><input id="artist" aria-label="歌手" maxlength="80" placeholder="歌手（选填）"><button>搜索</button></form>
 <small>仅处理你有权使用的内容。单曲限 20 分钟、100 MB。</small>
-<details><summary>本机设置与来源说明</summary><p>通过本机客户端向哔哩哔哩发送歌名和歌手，匹配公开投稿，使用 FFmpeg 转换。搜索词和音频不经过本站服务器。</p><label><input id="auto" type="checkbox"> Lyco Music 播放失败时自动匹配（此浏览器）</label></details>
+<details><summary>本机设置与来源说明</summary><p>通过本机客户端向哔哩哔哩发送歌名和歌手，匹配公开投稿，使用 FFmpeg 转换。搜索词和音频不经过本站服务器。</p><label><input id="auto" type="checkbox"> Lyco Music 播放失败时自动匹配（此浏览器）</label><br><label><input id="priority" type="checkbox"> 优先本机匹配（每次播放都向哔哩哔哩搜索，未命中时再尝试其他版本）</label></details>
 <div role="status" id="status"></div><div id="help" hidden>请允许浏览器连接本机，或 <a href="http://127.0.0.1:17643/" target="_blank" rel="noopener">直接在本机打开</a>。其他电脑需先安装本机组件。</div><div id="player"></div><div id="results"></div></section>
 <section><h2>批量转 MP3</h2><p>选择拥有使用权的本地音频或视频。文件留在本机，逐个转为 192 kbps MP3。每个文件最多 100 MB。</p>
 <label class="pick">选择本地文件<input id="files" hidden type="file" multiple accept="audio/*,video/*"></label><div id="jobs" aria-live="polite"></div></section>
 <footer>搜索匹配在本机完成。转换使用 <a href="https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7">lamejs 1.2.7</a> · <a href="./LICENSE-lame.txt">许可说明</a></footer>
-<script type="module" src="./direct.js"></script></html>
+<script type="module" src="./direct.js?v=4"></script></html>
