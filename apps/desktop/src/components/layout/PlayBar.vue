@@ -592,7 +592,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
         type="button"
         class="mx-1 flex size-[40px] shrink-0 items-center justify-center rounded-full bg-ncm-accent-play text-white transition-transform hover:scale-105 disabled:cursor-not-allowed disabled:opacity-40"
         :aria-label="playing ? tr('暂停') : tr('播放')"
-        :disabled="!track"
+        :aria-busy="player.state.loading"
         @click="player.toggle()"
       >
         <Pause v-if="playing" :size="20" :stroke-width="0" fill="currentColor" aria-hidden="true" />
@@ -626,7 +626,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
         <svg viewBox="0 0 24 24" class="size-5 stroke-current" fill="none" stroke-width="1.8" aria-hidden="true">
           <path d="M4 9v6h3l4 3V6L7 9H4ZM16 9a4 4 0 0 1 0 6" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <input v-model="volume" type="range" min="0" max="100" class="h-1 w-[70px] accent-ncm-accent-play" />
+        <input name="playbar-volume" v-model="volume" type="range" min="0" max="100" class="h-1 w-[70px] accent-ncm-accent-play" />
       </div>
 
       <button
@@ -683,7 +683,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
       </div>
       <p v-if="addHint" class="border-t border-ncm-divider bg-ncm-accent/5 px-4 py-1.5 text-[12px] text-ncm-accent">{{ addHint }}</p>
       <form class="flex items-center gap-2 border-t border-ncm-divider p-2.5" @submit.prevent="addCurrentToNew">
-        <input
+        <input name="playbar-playlist"
           v-model="addNewName"
           type="text"
           maxlength="40"
@@ -729,7 +729,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
       <div class="mt-3 flex items-end justify-between gap-1">
         <div v-for="(band, i) in eq.bands" :key="band" class="flex flex-1 flex-col items-center gap-1">
           <span class="text-[10px] tabular-nums text-ncm-fainter">{{ (eq.gains.value[i] ?? 0) > 0 ? '+' : '' }}{{ eq.gains.value[i] ?? 0 }}</span>
-          <input
+          <input :name="'playbar-eq-' + i"
             type="range"
             min="-12"
             max="12"
@@ -769,7 +769,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
 
         <div class="mt-2 flex items-center gap-2">
           <span class="w-[52px] shrink-0 text-[12px] text-ncm-muted">{{ tr('混响') }}</span>
-          <input
+          <input name="playbar-reverb"
             type="range" min="0" max="100" step="1"
             :value="Math.round(sound.reverb.value * 100)"
             class="h-1 flex-1 accent-ncm-accent"
@@ -781,7 +781,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
 
         <div class="mt-2 flex items-center gap-2">
           <span class="w-[52px] shrink-0 text-[12px] text-ncm-muted">{{ tr('环绕') }}</span>
-          <input
+          <input name="playbar-panner"
             type="range" min="0" max="100" step="1"
             :value="Math.round(sound.panner.value * 100)"
             class="h-1 flex-1 accent-ncm-accent"
@@ -793,7 +793,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
 
         <div class="mt-2 flex items-center gap-2">
           <span class="w-[52px] shrink-0 text-[12px] text-ncm-muted">{{ tr('变调') }}</span>
-          <select
+          <select name="playbar-pitch"
             :value="sound.semitones.value"
             class="rounded-[6px] border border-ncm-divider bg-white px-2 py-1 text-[12px] text-ncm-fg outline-none focus:border-ncm-accent"
             :aria-label="tr('升降调')"

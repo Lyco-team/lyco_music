@@ -464,6 +464,13 @@ async function resolveAndPlay(
       return
     } catch (e) {
       if (token !== playToken) return
+      if (deliveredToAudio && e instanceof Error && e.name === 'NotAllowedError') {
+        state.playing = false
+        state.loading = false
+        state.error = describePlayError(e)
+        toast(state.error)
+        return
+      }
       lastErr = e
       if (e instanceof FallbackError) {
         collectedAttempts = mergeAttempts(collectedAttempts, e.attempts)
@@ -1028,7 +1035,14 @@ export function usePlayer() {
    */
   function toggle(): void {
     const item = current.value
-    if (!item) return
+    if (!item) {
+      toast('播放列表为空，请先搜索并选择一首歌')
+      return
+    }
+    if (state.loading) {
+      toast('正在加载音频，请稍候')
+      return
+    }
     if (!state.url) {
       // 还没取到地址（比如首次点播放），走完整的取流流程
       void play(item)
@@ -1253,7 +1267,7 @@ export function usePlayer() {
       try { localStorage.setItem(RATE_KEY, String(v)) } catch { /* 隐私模式写不进去 */ }
     },
     RATE_OPTIONS: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const,
-    setPlaying: (p: boolean) => { state.playing = p },
+    setPlaying: (p: boolean) => { state.playing = p; if (p) state.error = '' },
     setError: (msg: string) => { state.error = msg },
     clearError: () => { state.error = '' },
   }
