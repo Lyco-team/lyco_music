@@ -1,3 +1,4 @@
+import { webProviderUrl } from './web-media'
 /**
  * 桌面端平台装配。
  *
@@ -79,6 +80,9 @@ function createDesktopHttp(): HttpAdapter {
         })
         const raw = new Uint8Array(0)
         return { statusCode: res.statusCode, headers: res.headers, body: res.body, raw }
+      }
+      if (typeof location !== 'undefined' && location.origin === 'https://music.lilyco42.top') {
+        return fallback.request({ ...o, url: webProviderUrl(o.url) })
       }
       return fallback.request(o)
     },

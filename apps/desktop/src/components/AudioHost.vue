@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { secureMediaUrl } from '@/lib/web-media'
+
 /**
  * <audio> 宿主 —— 内核不认识 DOM，播放元素只能放在组件里。
  *
@@ -136,7 +138,8 @@ onMounted(() => {
 
 onMounted(() => {
   // 把「播放这个地址」的能力注入内核侧的状态机
-  setPlaybackHandler(async (url: string) => {
+  setPlaybackHandler(async (rawUrl: string) => {
+    const url = location.origin === 'https://music.lilyco42.top' ? secureMediaUrl(rawUrl) : rawUrl
     markAudioGestureUnlocked()
     const a = await ensurePlayableAudio(url)
     // 重试时拿到的地址可能和上一次完全相同，而给 src 赋同一个值不会触发重新加载，

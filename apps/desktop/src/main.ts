@@ -1,3 +1,4 @@
+import { secureMediaUrl } from './lib/web-media'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
@@ -24,7 +25,7 @@ if (musicWeb) {
     ...image,
     set(this: HTMLImageElement, value: string) {
       const broken = /^https?:\/\/p[0-9]+\.music\.126\.net\/[^/]+\/109951173892859076\.jpg(?:[?#]|$)/i.test(value)
-      image.set!.call(this, broken ? './art/cover-default.webp' : value)
+      image.set!.call(this, broken ? './art/cover-default.webp' : secureMediaUrl(String(value)))
     },
   })
 }

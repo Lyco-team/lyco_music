@@ -1,6 +1,8 @@
 /app/
+  Content-Security-Policy: upgrade-insecure-requests
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 /app/index.html
+  Content-Security-Policy: upgrade-insecure-requests
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 
 /app/assets/*
