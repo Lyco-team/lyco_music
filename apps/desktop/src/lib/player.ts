@@ -447,6 +447,7 @@ async function resolveAndPlay(
       state.sourceSwitched = played.source !== queueItem.source
       if (!state.picUrl && played.picUrl) state.picUrl = played.picUrl
       deliveredToAudio = true
+      if (info.isPreview) state.trialRetried = true
       if (playUrl) await playUrl(info.url)
       if (token !== playToken) return
       state.playing = true
@@ -1098,8 +1099,10 @@ export function usePlayer() {
       return { ok: false, message: `${sourceDisplayName(target)} 暂不可用` }
     }
 
+    const originalToken = playToken
     const label = sourceDisplayName(target)
     const candidate = queueItem.source === target ? queueItem : await findSameSong(queueItem, target)
+    if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
     if (!candidate) {
       state.sourceAttempts = mergeAttempts(state.sourceAttempts, [{
         source: target,
@@ -1113,7 +1116,11 @@ export function usePlayer() {
     let outcome
     try {
       await access('play', queueItem)
-      outcome = await resolveWithFallback(candidate, state.preferredQuality, { allowCrossSource: false, fullOnly: membersOnlyFull() })
+      // 仅手动点选 Apple 官方试听时允许片段，会员自动播放仍只匹配完整版。
+      outcome = await resolveWithFallback(candidate, state.preferredQuality, {
+        allowCrossSource: false, fullOnly: target !== 'it' && membersOnlyFull(),
+      })
+      if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
       await access('play', queueItem, true)
     } catch (e) {
       if (e instanceof FallbackError) {
@@ -1129,9 +1136,13 @@ export function usePlayer() {
       return { ok: false, message: `${label} 不可播放：${summarizeSourceError(e)}` }
     }
 
+    if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
     const token = ++playToken
     state.manualSource = target
-    state.trialRetried = false
+    state.trialRetried = !!outcome.info.isPreview
+    state.isPreview = !!outcome.info.isPreview
+    state.loading = false
+    pendingResume = null
     state.error = ''
     state.sourceAttempts = mergeAttempts(state.sourceAttempts, outcome.attempts)
     state.url = outcome.info.url
@@ -1160,7 +1171,7 @@ export function usePlayer() {
       return {
         ok: true,
         isPreview: state.isPreview,
-        message: state.isPreview ? `已切换到 ${label}（试听）` : `已切换到 ${label}`,
+        message: target === 'it' ? '正在播放 Apple 官方试听片段' : state.isPreview ? `已切换到 ${label}（试听）` : `已切换到 ${label}`,
       }
     } catch (e) {
       if (token !== playToken) return { ok: false, message: '已切换曲目' }

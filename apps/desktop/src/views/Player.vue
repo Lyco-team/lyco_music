@@ -1236,6 +1236,9 @@ function playFromQueue(i: number): void {
           <template v-else>
             <span class="truncate text-[14px] text-ncmd-accent" :title="state.error">{{ state.error }}</span>
           </template>
+          <button v-if="current && current.source !== 'local' && !state.url" type="button" class="shrink-0 underline" :disabled="!!switching" @click.stop="switchSource('it')">
+            {{ switching === 'it' ? '查找中…' : 'Apple 试听' }}
+          </button>
         </div>
       </div>
 

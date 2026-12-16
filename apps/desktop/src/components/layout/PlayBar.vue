@@ -561,12 +561,17 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
           >{{ tr('试听') }}</span>
         </div>
         <div class="mt-[7px] truncate text-[17px] text-ncm-faint">{{ track ? track.singer : tr('点击歌曲开始播放') }}</div>
-        <div v-if="error" class="mt-1 flex items-center gap-1.5 text-[12px] text-ncm-accent">
-          <span class="truncate" :title="error">{{ error }}</span>
+        <div v-if="player.state.loading || error" role="status" class="mt-1 flex items-center gap-1.5 text-[12px] text-ncm-accent">
+          <span v-if="player.state.loading" class="truncate text-ncm-fainter">{{ player.state.url ? '正在加载音频…' : '正在查找可播放音源…' }}</span>
+          <span v-else class="truncate" :title="error">{{ error }}</span>
+          <button v-if="track && track.source !== 'local' && !player.state.url" type="button" class="shrink-0 underline" :disabled="!!switching" @click.stop="switchSource('it')">
+            {{ switching === 'it' ? '查找中…' : 'Apple 试听' }}
+          </button>
           <!-- 自动重取失败后总得留一条手动通道，否则用户只能切歌 -->
           <button
             type="button"
             class="shrink-0 underline decoration-dotted underline-offset-2 hover:text-ncm-fg"
+            v-if="!player.state.loading"
             @click.stop="player.retry()"
           > {{ tr('重试') }}</button>
         </div>
