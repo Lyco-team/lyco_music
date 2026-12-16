@@ -8,7 +8,8 @@
  * （移动端 tsconfig 里 types: []，连 DOM lib 都没有），
  * 所以这里只维护数据，真正的播放元素由组件持有并回灌进度。
  */
-import { computed, reactive, readonly, ref, watch } from 'vue'
+import { localMatchingEnabled, matchRecording } from './local-match'
+import { computed, reactive, readonly, watch } from 'vue'
 import {
   FallbackError,
   PREVIEW_ONLY_SOURCES,
@@ -335,7 +336,7 @@ export function setStopHandler(fn: (() => void) | null): void {
  * 的落地：旧歌继续唱比报错更让人困惑，因为它伪装成「新歌加载中」。
  */
 function stopPlayback(): void {
-  biliRequest.value = 0
+  clearMatch()
   state.playing = false
   state.url = ''
   stopAudio?.()
@@ -371,7 +372,14 @@ let streamAttempt = 0
  * 绝不能覆盖当前曲目的音频地址或状态（修复旧歌串播与 stale playingItem 复用 bug）。
  */
 let playToken = 0
-export const biliRequest = ref(0)
+let localJob: AbortController | undefined
+let matchedUrl = ''
+function clearMatch(): void {
+  localJob?.abort()
+  localJob = undefined
+  if (matchedUrl) URL.revokeObjectURL(matchedUrl)
+  matchedUrl = ''
+}
 let selection = 0
 if (typeof window !== 'undefined') window.addEventListener('music-session-ended', () => {
   selection++; playToken++; lyricToken++; lyricRequest++
@@ -502,10 +510,50 @@ async function resolveAndPlay(
   state.actualSource = null
   state.actualSourceLabel = ''
   state.sourceSwitched = false
-  state.error = describePlayError(lastErr)
   stopPlayback()
+  if (musicWeb && allowCrossSource && item.source !== 'local' && collectedAttempts.length && localMatchingEnabled()) {
+    const job = new AbortController()
+    localJob = job
+    const timeout = setTimeout(() => job.abort(), 185000)
+    try {
+      const match = await matchRecording(queueItem, job.signal)
+      if (token !== playToken || localJob !== job) return
+      if (match && !job.signal.aborted && playUrl) {
+        await access('play', queueItem, true)
+        if (token !== playToken || localJob !== job) return
+        matchedUrl = URL.createObjectURL(match.blob)
+        state.url = matchedUrl
+        state.streamFormat = 'MP3 · 192 kbps'
+        state.playingItem = queueItem
+        state.actualSourceLabel = '匹配版本'
+        state.isPreview = false
+        state.trialRetried = false
+        await playUrl(matchedUrl)
+        if (token !== playToken || localJob !== job) return
+        state.playing = true
+        state.loading = false
+        void library.recordPlay(queueItem).catch(() => undefined)
+        return
+      }
+    } catch (e) {
+      if (token !== playToken || localJob !== job) return
+      if (e instanceof Error && e.name === 'NotAllowedError' && matchedUrl) {
+        state.playing = false
+        state.error = describePlayError(e)
+        state.loading = false
+        return
+      }
+      stopPlayback()
+      state.playingItem = null
+      state.actualSourceLabel = ''
+      if (!(e instanceof TypeError)) lastErr = e
+    } finally {
+      clearTimeout(timeout)
+      if (localJob === job) localJob = undefined
+    }
+  }
+  state.error = describePlayError(lastErr)
   state.loading = false
-  if (musicWeb && allowCrossSource && item.source !== 'local' && collectedAttempts.length) biliRequest.value = token
 }
 
 /**
@@ -1141,6 +1189,7 @@ export function usePlayer() {
 
     if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
     const token = ++playToken
+    clearMatch()
     state.manualSource = target
     state.trialRetried = !!outcome.info.isPreview
     state.isPreview = !!outcome.info.isPreview

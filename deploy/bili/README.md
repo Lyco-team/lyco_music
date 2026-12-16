@@ -1,9 +1,25 @@
-# Lyco B 站选曲与音频工具
+# Lyco 本机歌曲匹配
 
-独立站使用 Wrangler，入口为 worker.mjs。public 可以按原样部署到音乐站 /tools/bili/。音乐站网页播放器在在线歌曲自动换源全部失败时向 bili.lilyco42.top 发送歌名、主唱和时长，不附带音乐账号凭据。候选播放使用 B 站嵌入页，浏览器可能要求点击。音频进度仍归各自的播放器管理。
+音乐站的 /tools/bili/ 和独立站都只需提供 public 里的静态文件。用户在搜索页输入歌名和歌手，或粘贴含 BV 号的链接。浏览器挑选视频并显示版本详情。选中视频的公开音轨由本机 yt-dlp 获取，FFmpeg 转换成 192 kbps MP3，网页通过 Blob 播放与保存。仅处理有权使用的内容。匹配结果可能是用户投稿，不能保证来自唱片公司。
 
-运行 `node test.mjs` 验证匹配。可用 `node refresh.mjs` 手动刷新公开候选快照，提交前请核查新增条目的歌名、歌手、版本和时长。上游失败时保留原文件。缓存点赞数随快照更新，无法确认上传者为版权方。搜索服务拒绝请求时，站点只使用已缓存的候选，其他视频可用 BV 号打开。
+## Linux 本机安装
 
-MP3 转换仅处理有权使用的本地文件，使用浏览器解码器和独立 Worker。public/lame.js 来自 @breezystack/lamejs 1.2.7 发布包 dist/lamejs.js，未修改，可单独替换。许可见 public/LICENSE-lame.txt。源码 https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7 。
+需要 Node.js 22 以上、curl、yt-dlp、带 libmp3lame 的 FFmpeg 和用户级 systemd。进入 deploy/bili 后执行以下命令。
 
-分阶段部署音乐站时，在 apps/desktop 执行 `pnpm exec vite build --assetsDir bili-v1`。先上传资源并检查 CSS、入口和异步模块，再上传 index.html。保留上一个版本的资源以支持回退。
+```sh
+install -Dm644 client/lyco-bili.mjs ~/.local/share/lyco-bili/lyco-bili.mjs
+cp -a public ~/.local/share/lyco-bili/
+install -Dm644 client/lyco-bili.service ~/.config/systemd/user/lyco-bili.service
+systemctl --user daemon-reload
+systemctl --user enable --now lyco-bili.service
+```
+
+本机入口 http://127.0.0.1:17643/ 。停止并取消登录自启可执行 `systemctl --user disable --now lyco-bili.service`。更新本机代码后重启此服务。只接受本机入口、音乐站和工具站的 JSON 请求。搜索与音轨下载不使用浏览器登录信息。转换临时文件在请求结束时清理，最近两首音频在进程内复用十分钟，停止服务会释放缓存。
+
+## 音乐站
+
+到 https://music.lilyco42.top/tools/bili/ 展开「本机设置与来源说明」，勾选自动匹配。选项只在该浏览器的音乐站生效。浏览器可能提示授予本地网络访问权限。普通播放用原有音源，自动换源失败后才请求本机客户端。曲目切换时取消旧请求，播放仍检查原账户权限。未开启本机选项的浏览器不请求本机服务。
+
+本地文件批量转换继续使用浏览器解码与独立 Worker。public/lame.js 来自 @breezystack/lamejs 1.2.7 发布包 dist/lamejs.js，未修改，可单独替换。许可见 public/LICENSE-lame.txt。源码 https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7 。
+
+运行 `node test.mjs` 验证筛选规则。上游暂时不可用时只用本地已有的匹配记录。可用 `node refresh.mjs` 更新公开候选快照，提交前请核查版本与时长。独立站通过 Wrangler 发布静态文件。音乐站还需复制 public 内容至 /tools/bili/。在 apps/desktop 里使用 `pnpm exec vite build --assetsDir direct-v2` 构建，先部署资源，再部署 index.html。

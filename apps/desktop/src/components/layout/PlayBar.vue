@@ -391,6 +391,7 @@ const switching = ref('')
 
 const activeSourceId = computed<SourceId | null>(() => player.state.actualSource ?? playingItem.value?.source ?? track.value?.source ?? null)
 const actualSourceDisplay = computed(() => {
+  if (player.state.actualSourceLabel === '匹配版本') return tr('匹配版本')
   const id = activeSourceId.value
   return id ? tr(SOURCE_LABELS[id] ?? sourceDisplayName(id)) : ''
 })
@@ -545,7 +546,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
         <div class="flex items-center gap-1.5">
           <span class="truncate text-[18px] text-ncm-fg">{{ track ? track.name : tr('未在播放') }}</span>
           <button
-            v-if="track && activeSourceId && track.source !== 'local'"
+            v-if="track && activeSourceId && track.source !== 'local' && player.state.actualSourceLabel !== '匹配版本'"
             type="button"
             class="shrink-0 rounded-md border border-ncm-divider bg-black/[0.04] px-1.5 py-[1px] text-[11px] font-medium leading-4 text-ncm-muted transition-colors hover:border-ncm-accent/50 hover:text-ncm-accent"
             :title="sourceTitleHint"
@@ -562,7 +563,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
         </div>
         <div class="mt-[7px] truncate text-[17px] text-ncm-faint">{{ track ? track.singer : tr('点击歌曲开始播放') }}</div>
         <div v-if="player.state.loading || error" role="status" class="mt-1 flex items-center gap-1.5 text-[12px] text-ncm-accent">
-          <span v-if="player.state.loading" class="truncate text-ncm-fainter">{{ player.state.url ? '正在加载音频…' : '正在查找可播放音源…' }}</span>
+          <span v-if="player.state.loading" class="truncate text-ncm-fainter">{{ player.state.url ? '正在加载音频…' : '正在匹配歌曲…' }}</span>
           <span v-else class="truncate" :title="error">{{ error }}</span>
           <button v-if="track && track.source !== 'local' && !player.state.url" type="button" class="shrink-0 underline" :disabled="!!switching" @click.stop="switchSource('it')">
             {{ switching === 'it' ? '查找中…' : 'Apple 试听' }}

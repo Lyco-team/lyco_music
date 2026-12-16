@@ -1081,6 +1081,7 @@ const switching = ref('')
 
 const activeSourceId = computed<SourceId | null>(() => state.actualSource ?? state.playingItem?.source ?? current.value?.source ?? null)
 const actualSourceDisplay = computed(() => {
+  if (state.actualSourceLabel === '匹配版本') return '匹配版本'
   const id = activeSourceId.value
   const actual = state.playingItem
   if (id === 'wy' && actual && current.value?.source === id &&
@@ -1231,7 +1232,7 @@ function playFromQueue(i: number): void {
           class="absolute bottom-[140px] left-1/2 flex h-[49px] w-[330px] -translate-x-1/2 items-center justify-center gap-2 rounded-pill bg-black/70 px-4 backdrop-blur"
         >
           <template v-if="state.loading">
-            <span class="text-[14px] text-white">{{ t('pl.fetching', '正在获取播放地址…') }}</span>
+            <span class="text-[14px] text-white">{{ t('pl.fetching', '正在匹配歌曲…') }}</span>
           </template>
           <template v-else>
             <span class="truncate text-[14px] text-ncmd-accent" :title="state.error">{{ state.error }}</span>
@@ -1250,6 +1251,7 @@ function playFromQueue(i: number): void {
           <button
             type="button"
             class="shrink-0 rounded-[3px] border border-ncmd-muted px-1.5 text-[11px] leading-[17px] text-ncmd-muted transition-colors hover:border-ncmd-accent hover:text-ncmd-fg"
+            v-if="state.actualSourceLabel !== '匹配版本'"
             :data-actual-source="activeSourceId || ''"
             data-source-switcher="true"
             title="点击切换播放来源"
