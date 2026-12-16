@@ -1,14 +1,13 @@
 /**
  * 会员页 —— 付费入口 + 订阅链接激活
  *
- * 购买流程：https://lain42.top/shop/ 用积分购买「音乐会员 · 年卡」（88 元/年）
- *          -> 我的账户复制订阅链接 -> 在此粘贴激活 -> 自动补全全部第三方音源
+ * 充值和音乐会员激活分别处理。
  */
 import { useState } from 'react'
 import {
   ActivityIndicator, Linking, Pressable, ScrollView, Text, TextInput, View,
 } from 'react-native'
-import { ANNUAL_PRICE_CNY, SHOP_URL } from '@lxmn/core'
+import { WALLET_URL } from '@lxmn/core'
 import type { MembershipStatus, ApplyResult } from '@lxmn/core'
 import { activate, refreshMembership, deactivate } from '../license'
 import { connectWithMembership, disconnectSync } from '../sync'
@@ -94,13 +93,13 @@ export default function MembershipScreen() {
     }
   }
 
-  async function onOpenShop() {
+  async function onOpenWallet() {
     try {
-      await Linking.openURL(SHOP_URL)
+      await Linking.openURL(WALLET_URL)
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e)
       console.warn('[Lyco Music] Failed to open shop', e)
-      setError(tf('mobile.member.errorOpenBrowser', { reason, url: SHOP_URL }))
+      setError(tf('mobile.member.errorOpenBrowser', { reason, url: WALLET_URL }))
     }
   }
 
@@ -123,17 +122,9 @@ export default function MembershipScreen() {
             marginBottom: 20,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'flex-end' }}>
-            <Text style={{ color: colors.accent, fontSize: 42, fontWeight: '800', lineHeight: 46 }}>
-              ¥{ANNUAL_PRICE_CNY}
-            </Text>
-            <Text style={{ color: colors.muted, fontSize: 15, marginLeft: 8, marginBottom: 6 }}>{tr('mobile.member.perYear')}</Text>
-          </View>
-          <Text style={{ color: colors.muted, fontSize: 12, marginTop: 2 }}>
-            {tf('mobile.member.points', { n: ANNUAL_PRICE_CNY * 10 })}
+          <Text style={{ color: colors.muted, fontSize: 14 }}>
+            {tr('mobile.member.walletHint')}
           </Text>
-          <Text style={{ color: colors.fg, fontSize: 15, fontWeight: '600', marginTop: 10 }}>{tr('mobile.member.annual')}</Text>
-
           <View style={{ marginTop: 16, gap: 10 }}>
             {FEATURES.map(f => (
               <View key={f} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -144,7 +135,7 @@ export default function MembershipScreen() {
           </View>
 
           <Pressable
-            onPress={() => { void onOpenShop() }}
+            onPress={() => { void onOpenWallet() }}
             style={{
               marginTop: 22,
               backgroundColor: colors.accent,
@@ -153,10 +144,10 @@ export default function MembershipScreen() {
               alignItems: 'center',
             }}
           >
-            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>{tr('mobile.member.buy')}</Text>
+            <Text style={{ color: '#fff', fontSize: 16, fontWeight: '700' }}>{tr('mobile.member.wallet')}</Text>
           </Pressable>
           <Text style={{ color: colors.fainter, fontSize: 11, marginTop: 10, textAlign: 'center' }}>
-            {SHOP_URL}
+            {WALLET_URL}
           </Text>
         </View>
 

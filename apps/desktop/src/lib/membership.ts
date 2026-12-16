@@ -1,14 +1,12 @@
 /**
  * 会员 / 音源订阅（桌面端）
  *
- * 流程：用户在 https://lain42.top/shop/ 用积分购买「音乐会员 · 年卡」，
- * 在「我的账户」复制订阅链接，粘进客户端即可补全全部第三方音源。
+ * 可通过已有账号或订阅链接激活。钱包充值只增加积分。
  *
  * 这是响应式的薄封装：SubscriptionClient 负责协议与缓存，这里只把它接到 Vue。
  */
 import { computed, ref } from 'vue'
-const SHOP_URL = "https://lilyco42.top/#/shop"
-import { ANNUAL_PRICE_CNY } from '@lxmn/core'
+import { ANNUAL_PRICE_CNY, WALLET_URL } from '@lxmn/core'
 import type { MembershipStatus, ApplyResult } from '@lxmn/core'
 import { library } from './sync'
 import { subscription as client } from './subscription'
@@ -125,16 +123,16 @@ export function useMembership() {
   }
 
   /** 打开购买页（Electron 下由主进程交给系统浏览器） */
-  function openShop(): void {
+  function openWallet(): void {
     const bridge = (window as unknown as { lxmnNative?: { openExternal?: (u: string) => void } }).lxmnNative
-    if (bridge?.openExternal) bridge.openExternal(SHOP_URL)
-    else window.open(SHOP_URL, '_blank', 'noopener')
+    if (bridge?.openExternal) bridge.openExternal(WALLET_URL)
+    else window.open(WALLET_URL, '_blank', 'noopener')
   }
 
   return {
     status, busy, error, applyResult, isActive, plan, sources,
-    restore, activate, refresh, clear, openShop,
-    SHOP_URL, ANNUAL_PRICE_CNY,
+    restore, activate, refresh, clear, openWallet,
+    WALLET_URL, ANNUAL_PRICE_CNY,
   }
 }
 

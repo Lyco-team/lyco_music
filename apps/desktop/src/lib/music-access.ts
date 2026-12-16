@@ -10,7 +10,6 @@ interface Usage { ok: boolean; vip: boolean; resetAt: number; remaining: Balance
 export const usage = ref<Usage | null>(null)
 export const usageError = ref('')
 export const membersOnlyFull = () => musicWeb ? (usage.value?.vip === true || webAccount.vip.value) : (useMembership().isActive.value || useAccount().vip.value)
-export const shop = 'https://lilyco42.top/#/shop'
 
 async function trackId(item: MusicItem) {
   const id = canonicalCommentTrackId(item)

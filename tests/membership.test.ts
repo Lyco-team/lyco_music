@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   setPlatform, createPortablePlatform, portableCrypto,
   SubscriptionClient, parseSubscriptionDocument, isPlanActive, normalizeUrl,
-  SHOP_URL, ANNUAL_PRICE_CNY, type StorageAdapter,
+  WALLET_URL, SHOP_URL, ANNUAL_PRICE_CNY, type StorageAdapter,
   installWySource, resetSources,
 } from '@lxmn/core'
 
@@ -45,8 +45,9 @@ const makePlatform = (responder: (url: string) => { status: number; body: string
   })
 
 describe('membership constants', () => {
-  it('points at the real shop and the 128 CNY/year price', () => {
-    expect(SHOP_URL).toBe('https://lain42.top/shop/')
+  it('uses the central wallet and keeps the legacy price constant', () => {
+    expect(WALLET_URL).toBe('https://lilyco42.top/#/wallet')
+    expect(SHOP_URL).toBe(WALLET_URL)
     expect(ANNUAL_PRICE_CNY).toBe(128)
   })
 })

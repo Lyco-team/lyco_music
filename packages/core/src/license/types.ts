@@ -1,8 +1,7 @@
 /**
  * 会员与音源订阅的数据模型
  *
- * 商业模式：用户在 https://lain42.top/shop/ 用积分购买「音乐会员」，
- * 得到一条订阅链接；把链接填进客户端，即可自动补全所有第三方音源。
+ * 已有订阅链接可在客户端激活。钱包充值与音乐会员权益分开处理。
  *
  * 这里只描述数据结构，不含任何业务实现 —— 桌面端 / 移动端 / 未来的
  * Web 端共用同一套解析逻辑。
@@ -77,8 +76,6 @@ export interface SubscriptionClientOptions {
    *
    * 注意只有 **API** 在 /studio 前缀下：pingap 只把 `/studio/api/*` 反代到
    * billing 服务，裸域名的 /api/* 会命中前端 SPA（返回 HTML）。
-   * 静态站点（/shop/、/account/、/downloads/）仍在域名根目录，
-   * 所以 SHOP_URL 是 https://lain42.top/shop/，不带 /studio。
    * 详见 client.ts 的 DEFAULT_BASE。
    */
   baseUrl?: string
@@ -90,7 +87,8 @@ export interface SubscriptionClientOptions {
   publicKeyPem?: string
 }
 
-/** 购买入口（用于「一键购买会员」按钮） */
-export const SHOP_URL = 'https://lain42.top/shop/'
+export const WALLET_URL = "https://lilyco42.top/#/wallet"
+/** @deprecated Use WALLET_URL for top-ups. */
+export const SHOP_URL = WALLET_URL
 /** 会员价格展示 */
 export const ANNUAL_PRICE_CNY = 128

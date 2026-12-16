@@ -14,8 +14,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useMembership } from '../lib/membership'
 import { useAccount } from '../lib/auth'
 
-const { status, busy, error, applyResult, isActive, plan, sources, restore, activate, refresh, clear, openShop,
-        SHOP_URL } = useMembership()
+const { status, busy, error, applyResult, isActive, plan, sources, restore, activate, refresh, clear, openWallet,
+        WALLET_URL } = useMembership()
 
 const appliedSources = computed(() => sources.value.filter(s => s.type === 'builtin' && applyResult.value.applied.includes(s.id)))
 const link = ref('')
@@ -66,16 +66,16 @@ onMounted(() => {
       <!-- 价格卡 -->
       <section v-else class="rounded-banner border border-ncm-divider bg-white p-7">
         <h2 class="text-xl font-semibold">Lilyco 主站钱包</h2>
-        <p class="mt-4 text-ncm-muted">在主站「我的订阅」登录后，可查看余额和充值。钱包充值不会自动开通音乐会员，请勿购买代理套餐续费音乐。</p>
+        <p class="mt-4 text-ncm-muted">在 Lilyco 钱包登录后，可查看余额和充值。钱包充值不会自动开通音乐会员，请勿购买代理套餐续费音乐。</p>
         <p class="mt-3 text-ncm-muted">已有音乐年卡可继续使用。播放时会优先查找完整版本，实际可用曲目取决于平台授权。</p>
         <button
           type="button"
           class="mt-7 w-full rounded-pill bg-ncm-accent py-3.5 text-[17px] font-semibold text-white transition-opacity hover:opacity-90"
-          @click="openShop"
+          @click="openWallet"
         >
           前往主站充值
         </button>
-        <p class="mt-3 text-center text-[12px] text-ncm-fainter">{{ SHOP_URL }}</p>
+        <p class="mt-3 text-center text-[12px] text-ncm-fainter">{{ WALLET_URL }}</p>
       </section>
 
       <!-- 激活卡 -->

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, watch } from 'vue'
-import { usage, usageError, refreshUsage, shop } from '@/lib/music-access'
+import { usage, usageError, refreshUsage } from '@/lib/music-access'
+import { WALLET_URL } from '@lxmn/core'
 import { webAccount } from '@/lib/web-account'
 const labels = {play:'播放',download:'下载',lyrics:'歌词'}
 const signedIn = webAccount.signedIn
@@ -21,7 +22,7 @@ onUnmounted(()=>window.removeEventListener('focus',refresh))
     </div>
     <p v-if="signedIn && usageError" role="alert">{{ usageError }}</p>
     <p>{{ usage?.vip ? '优先匹配完整音源，不自动播放试听。可用曲目以各平台授权为准。' : '三项分别计数，同一项当天重复使用同一曲目只计一次。北京时间 00:00 重置。' }}</p>
-    <a :href="shop" target="_blank" rel="noopener noreferrer" class="underline">前往 Lilyco 主站充值 →</a>
+    <a :href="WALLET_URL" target="_blank" rel="noopener noreferrer" class="underline">前往 Lilyco 主站充值 →</a>
     <p>充值增加主站钱包余额，不会自动开通音乐会员。请勿购买代理套餐来续费音乐。</p>
   </section>
 </template>
