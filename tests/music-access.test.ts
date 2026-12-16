@@ -51,3 +51,11 @@ it('chooses the lossless edition when MP3 resolves first',async()=>{
   pool.list.mockReturnValue([])
   expect((await resolveWithFallback(item,'flac',{fullOnly:true})).item.songmid).toBe(13)
 })
+
+it('tries enabled LX scripts on the requested platform after a native network failure', async () => {
+  registerSource('wy', { id:'wy', getMusicUrl:async()=>{ throw new Error('Failed to fetch') } } as unknown as MusicSource)
+  pool.list.mockReturnValue([{enabled:true}])
+  pool.getMusicUrl.mockResolvedValue({url:'https://test.invalid/song.mp3'})
+  const result = await resolveWithFallback(track,'128k',{allowCrossSource:false})
+  expect(result.info.url).toBe('https://test.invalid/song.mp3')
+})

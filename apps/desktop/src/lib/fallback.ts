@@ -106,6 +106,7 @@ export async function resolveWithFallback(
   let previewCandidate: FallbackOutcome | null = null
 
   if (skip !== item.source) {
+    let directFailure: FallbackError | undefined
     try {
       const info = await getSource(item.source).getMusicUrl(item, quality)
       if (!info.isPreview) {
@@ -141,7 +142,7 @@ export async function resolveWithFallback(
         reason: summarizeSourceError(e),
       })
       if (!opts.fullOnly && (opts.allowCrossSource === false || !isUnplayableMessage(message))) {
-        throw new FallbackError(message, attempts, e)
+        directFailure = new FallbackError(message, attempts, e)
       }
     }
 
@@ -166,6 +167,7 @@ export async function resolveWithFallback(
         // 脚本池不可用，继续走跨源正版查找
       }
     }
+    if (directFailure) throw directFailure
   } else {
     attempts.push({
       source: item.source,
