@@ -174,7 +174,7 @@ export class SourcePool {
         st.lastError = msg
         errors.push(st.entry.name + ': ' + msg)
       } finally {
-        clearTimeout(timer)
+        if (timer !== undefined) clearTimeout(timer)
       }
     }
     throw new Error('[lxmn/lx] 所有音源脚本都无法提供该歌曲：' + errors.slice(0, 3).join(' | '))
