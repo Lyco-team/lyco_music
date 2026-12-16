@@ -523,7 +523,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
     </div>
 
     <!-- 左侧歌曲信息：左边距 50px -->
-    <div class="flex w-[430px] shrink-0 items-center gap-4 pl-[28px]">
+    <div class="bar-info flex w-[430px] shrink-0 items-center gap-4 pl-[28px]">
       <!-- 封面：网易云底部是一直有图的，点图进播放页 -->
       <button
         type="button"
@@ -560,7 +560,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
             data-preview-badge="true"
           >{{ tr('试听') }}</span>
         </div>
-        <div class="mt-[7px] truncate text-[17px] text-ncm-faint">{{ track ? track.singer : tr('双击歌曲开始播放') }}</div>
+        <div class="mt-[7px] truncate text-[17px] text-ncm-faint">{{ track ? track.singer : tr('点击歌曲开始播放') }}</div>
         <div v-if="error" class="mt-1 flex items-center gap-1.5 text-[12px] text-ncm-accent">
           <span class="truncate" :title="error">{{ error }}</span>
           <!-- 自动重取失败后总得留一条手动通道，否则用户只能切歌 -->
@@ -576,7 +576,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
     </div>
 
     <!-- 中央控制区：图标全部走 IconButton，尺寸按 token 取 -->
-    <div class="flex flex-1 items-center justify-center gap-2">
+    <div class="bar-controls flex flex-1 items-center justify-center gap-2">
       <IconButton :label="modeLabel" size="lg" :class="player.state.mode === 'order' ? '' : 'text-ncm-accent'" @click="cycleMode">
         <template #default="{ size, stroke }">
           <component :is="modeIcon" :size="size" :stroke-width="stroke" aria-hidden="true" />
@@ -609,7 +609,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
     </div>
 
     <!-- 右侧工具区：从 x≈1642 起 -->
-    <div class="flex w-[430px] shrink-0 items-center justify-end gap-[29px] pr-[49px] text-ncm-faint">
+    <div class="bar-tools flex w-[430px] shrink-0 items-center justify-end gap-[29px] pr-[49px] text-ncm-faint">
       <QualityMenu />
       <button
         type="button"

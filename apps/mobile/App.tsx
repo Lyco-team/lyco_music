@@ -14,7 +14,7 @@
  */
 import { useEffect, useState } from 'react'
 import { StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
-import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context'
+import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context'
 
 import HomeScreen from './src/screens/HomeScreen'
 import DiscoverScreen from './src/screens/DiscoverScreen'
@@ -111,7 +111,7 @@ export default function App() {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
       <ErrorBoundary>
-        <View style={styles.root}>
+        <SafeAreaView edges={['left','right','bottom']} style={styles.root}>
           <StatusBar barStyle="light-content" backgroundColor={colors.bg} translucent={false} />
 
           <View style={styles.body}>
@@ -169,12 +169,14 @@ export default function App() {
               return (
                 <TouchableOpacity
                   key={tab.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
                   style={styles.tabItem}
                   onPress={() => setTab(tab.key)}
                   activeOpacity={0.6}
                 >
                   <View style={[styles.tabIndicator, { backgroundColor: active ? colors.accent : 'transparent' }]} />
-                  <Text style={[styles.tabLabel, { color: active ? colors.fg : colors.fainter, fontWeight: active ? '600' : '400' }]}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.tabLabel, { color: active ? colors.fg : colors.fainter, fontWeight: active ? '600' : '400' }]}>
                     {tr(tab.labelKey)}
                   </Text>
                 </TouchableOpacity>
@@ -184,7 +186,7 @@ export default function App() {
 
           {/* 全屏播放页 */}
           <PlayerScreen visible={playerOpen} onClose={() => setPlayerOpen(false)} />
-        </View>
+        </SafeAreaView>
       </ErrorBoundary>
     </SafeAreaProvider>
   )
@@ -203,5 +205,5 @@ const styles = StyleSheet.create({
   tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   tabIndicator: { width: 20, height: 3, borderRadius: 2, marginBottom: 7 },
   // 5 个标签，13 仍然放得下（7 个时挤成 12）
-  tabLabel: { fontSize: 13 },
+  tabLabel: { fontSize: 13, paddingHorizontal: 3 },
 })

@@ -378,7 +378,7 @@ export default function PlayerScreen({ visible, onClose }: { visible: boolean; o
         Ambient 留在 SafeAreaView 外面，背景才能一直铺到状态栏后面。
       */}
       <SafeAreaProvider>
-        <SafeAreaView edges={['top']} style={{ flex: 1, backgroundColor: colors.bg }}>
+        <SafeAreaView edges={['top','bottom','left','right']} style={{ flex: 1, backgroundColor: colors.bg }}>
         <Ambient color={mood} />
         {/* 顶栏 */}
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingVertical: 10 }}>

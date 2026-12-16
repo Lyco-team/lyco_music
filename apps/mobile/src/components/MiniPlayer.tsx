@@ -86,9 +86,10 @@ export default function MiniPlayer({ onOpen, onOpenQueue }: Props) {
 
         {/* 加载中就在暂停/播放之间显示一个小圈，避免用户以为按钮坏了 */}
         <Pressable
-          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={tr('mobile.mini.toggle')}
           onPress={safe(tr('mobile.mini.toggle'), () => toggle())}
-          style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
+          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
         >
           {st.loading ? (
             <View
@@ -105,9 +106,10 @@ export default function MiniPlayer({ onOpen, onOpenQueue }: Props) {
         </Pressable>
 
         <Pressable
-          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel={tr('mobile.mini.queue')}
           onPress={safe(tr('mobile.mini.queue'), () => onOpenQueue())}
-          style={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
+          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
         >
           <ListIcon size={18} color={colors.fg} />
         </Pressable>

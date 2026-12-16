@@ -372,7 +372,7 @@ function fmtDuration(v: unknown): string {
     </ul>
 
     <p v-if="filtered.length" class="mt-4 text-[13px] text-ncm-fainter">
-      双击播放。搜索已整合多个音源，可优先选择有播放权限的版本；VIP 专享或下架歌曲需遵守原平台版权要求。
+      点击播放。搜索已整合多个音源，可优先选择有播放权限的版本；VIP 专享或下架歌曲需遵守原平台版权要求。
     </p>
     </template>
   </div>

@@ -99,28 +99,7 @@ export default function AccountScreen({ onBack }: { onBack?: () => void }) {
         </Pressable>
       ) : null}
       <Text style={styles.title}>{tr('mobile.acct.title')}</Text>
-            <Text style={styles.subtitle}>{tr('mobile.acct.subtitle')}</Text>
-
-      {/* 移动端没有独立设置页，账户页是最自然的语言切换位置 */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>{tr('settings.language')}</Text>
-        <Text style={styles.faint}>{tr('settings.languageNote')}</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-          {MOBILE_LOCALES.map(l => (
-            <Pressable
-              key={l.id}
-              onPress={() => { void setLocale(l.id) }}
-              style={{
-                borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7,
-                borderWidth: 1, borderColor: loc === l.id ? colors.accent : colors.divider,
-                backgroundColor: loc === l.id ? colors.accent : colors.surface,
-              }}
-            >
-              <Text style={{ color: loc === l.id ? '#fff' : colors.muted, fontSize: 12.5 }}>{l.native}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
+      <Text style={styles.subtitle}>{tr('mobile.acct.subtitle')}</Text>
 
       {me ? (
         <View style={styles.card}>
@@ -147,9 +126,9 @@ export default function AccountScreen({ onBack }: { onBack?: () => void }) {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>{tr('mobile.acct.confirmInBrowser')}</Text>
           <Text style={styles.muted}>{tr('mobile.acct.deviceCodeHint')}</Text>
-          <Text style={styles.code}>{device.user_code}</Text>
+          <Text selectable style={styles.code}>{device.user_code}</Text>
           <Text style={styles.faint}>{tr('mobile.acct.openConfirmHint')}</Text>
-          <Text style={styles.link} onPress={() => void Linking.openURL(device.verification_uri_complete)}>
+          <Text accessibilityRole="link" style={styles.link} onPress={() => void Linking.openURL(device.verification_uri_complete)}>
             {VERIFICATION_URI}
           </Text>
           <View style={styles.pendingRow}>
@@ -174,6 +153,27 @@ export default function AccountScreen({ onBack }: { onBack?: () => void }) {
           </Pressable>
         </View>
       )}
+      {/* 移动端没有独立设置页，账户页是最自然的语言切换位置 */}
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>{tr('settings.language')}</Text>
+        <Text style={styles.faint}>{tr('settings.languageNote')}</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+          {MOBILE_LOCALES.map(l => (
+            <Pressable
+              key={l.id}
+              onPress={() => { void setLocale(l.id) }}
+              style={{
+                borderRadius: 999, paddingHorizontal: 12, minHeight: 44, justifyContent: 'center',
+                borderWidth: 1, borderColor: loc === l.id ? colors.accent : colors.divider,
+                backgroundColor: loc === l.id ? colors.accent : colors.surface,
+              }}
+            >
+              <Text style={{ color: loc === l.id ? '#fff' : colors.muted, fontSize: 12.5 }}>{l.native}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
     </ScrollView>
   )
 }

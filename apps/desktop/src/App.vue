@@ -3,7 +3,9 @@
  * 网易云风格桌面端外壳
  * 布局坐标来自 DESIGN.md 实测：左栏 255px / 顶栏 94px / 底栏 102px
  */
-import { computed, ref } from 'vue'
+import { Music2, Compass, Library, Menu, X } from 'lucide-vue-next'
+import './styles/compact.css'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useScrollMemory } from './lib/scroll-memory'
 import Sidebar from './components/layout/Sidebar.vue'
@@ -14,6 +16,14 @@ import ChangelogDialog from './components/ChangelogDialog.vue'
 import { toastText } from './lib/toast'
 
 const route = useRoute()
+const showMenu = ref(false)
+const drawer = ref<HTMLDialogElement>()
+const links = [
+  { path: '/', label: '推荐', icon: Music2 },
+  { path: '/discover', label: '发现', icon: Compass },
+  { path: '/my', label: '我的音乐', icon: Library },
+]
+watch(() => route.fullPath, () => drawer.value?.close())
 
 /**
  * 主内容区滚动容器：列表页翻到一半再回来时回到原位（PARITY 4.11）。
@@ -47,21 +57,31 @@ const isLyricWindow = computed(() => route.name === 'lyric-window' || location.h
   <div v-else class="flex h-full w-full flex-col overflow-hidden bg-ncm-bg">
     <div class="flex min-h-0 flex-1">
       <!-- 左栏：实测 255px -->
-      <Sidebar class="w-sidebar shrink-0" />
+      <Sidebar class="wide-sidebar w-sidebar shrink-0" />
 
       <div class="flex min-w-0 flex-1 flex-col">
         <!-- 顶栏：实测 94px -->
-        <TopBar class="h-topbar shrink-0" />
+        <TopBar class="music-header h-topbar shrink-0" />
 
         <!-- 主内容区：实测左内边距 49px -->
-        <main ref="mainEl" class="min-h-0 flex-1 overflow-y-auto px-[49px] pb-6">
+        <main ref="mainEl" :data-view="route.name" class="min-h-0 flex-1 overflow-y-auto px-[49px] pb-6">
           <RouterView />
         </main>
       </div>
     </div>
 
     <!-- 底栏：实测 102px -->
-    <PlayBar class="h-bottombar shrink-0" />
+    <PlayBar class="music-bar h-bottombar shrink-0" />
+    <nav class="compact-nav" aria-label="主导航">
+      <RouterLink v-for="link in links" :key="link.path" :to="link.path">
+        <component :is="link.icon" :size="21" />{{ link.label }}
+      </RouterLink>
+      <button @click="showMenu = true; drawer?.showModal()" aria-haspopup="dialog"><Menu :size="21" />更多</button>
+    </nav>
+    <dialog @close="showMenu = false" ref="drawer" class="compact-drawer" aria-label="全部功能" @click.self="drawer?.close()">
+      <button class="absolute right-2 top-2 z-10 p-3" aria-label="关闭菜单" @click="drawer?.close()"><X :size="20"/></button>
+      <Sidebar v-if="showMenu" class="w-full" @click="($event.target as Element).closest('button,a') && drawer?.close()" />
+    </dialog>
   </div>
 
   <!-- 升级后的更新日志（6.10）：只在主窗口出现，歌词窗口里不弹 -->
