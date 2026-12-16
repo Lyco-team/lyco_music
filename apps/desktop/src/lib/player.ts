@@ -8,7 +8,7 @@
  * （移动端 tsconfig 里 types: []，连 DOM lib 都没有），
  * 所以这里只维护数据，真正的播放元素由组件持有并回灌进度。
  */
-import { computed, reactive, readonly, watch } from 'vue'
+import { computed, reactive, readonly, ref, watch } from 'vue'
 import {
   FallbackError,
   PREVIEW_ONLY_SOURCES,
@@ -335,6 +335,7 @@ export function setStopHandler(fn: (() => void) | null): void {
  * 的落地：旧歌继续唱比报错更让人困惑，因为它伪装成「新歌加载中」。
  */
 function stopPlayback(): void {
+  biliRequest.value = 0
   state.playing = false
   state.url = ''
   stopAudio?.()
@@ -370,6 +371,7 @@ let streamAttempt = 0
  * 绝不能覆盖当前曲目的音频地址或状态（修复旧歌串播与 stale playingItem 复用 bug）。
  */
 let playToken = 0
+export const biliRequest = ref(0)
 let selection = 0
 if (typeof window !== 'undefined') window.addEventListener('music-session-ended', () => {
   selection++; playToken++; lyricToken++; lyricRequest++
@@ -503,6 +505,7 @@ async function resolveAndPlay(
   state.error = describePlayError(lastErr)
   stopPlayback()
   state.loading = false
+  if (musicWeb && allowCrossSource && item.source !== 'local' && collectedAttempts.length) biliRequest.value = token
 }
 
 /**

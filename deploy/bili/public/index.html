@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lyco 音频工具 · B 站选曲与 MP3 转换</title>
+<style>
+*{box-sizing:border-box}body{background:#f3f5f8;color:#182538;margin:auto;width:min(100% - 32px,990px);font:15px/1.65 system-ui}header,nav{display:flex;align-items:center;justify-content:space-between}header{padding:27px 0;font-size:19px;font-weight:750}a{color:#3153a0;text-decoration:none;font-size:14px}section{background:white;border:1px solid #dae2ea;border-radius:20px;padding:clamp(18px,4vw,38px);margin-bottom:18px}h1,h2{font-size:26px;margin:0}p,small,footer{color:#566780}form{display:grid;grid-template-columns:2fr 1fr auto;gap:10px}input,button,.pick{padding:13px;border-radius:10px;font:inherit}input{min-width:0;border:1px solid #cbd6e2}button,.pick{background:#234add;color:white;border:none;cursor:pointer;font-weight:600}button:hover,.pick:hover{background:#193399}.row{display:block;text-align:left;background:#eef3ff;color:#233659;width:100%;margin:8px 0}.row:hover{background:#dae6ff}iframe{width:100%;aspect-ratio:16/9;border:0;border-radius:14px}#status{font-size:14px;padding:10px 0}#jobs div{margin:12px 0;overflow-wrap:anywhere}.pick{display:inline-block}footer{padding:4px 0 40px;font-size:13px}b{color:#234add} @media(max-width:660px){form{grid-template-columns:1fr auto}#title{grid-column:1/-1}header{font-size:16px}}
+</style>
+<header><span><b>◉ LYCO</b>　音频工具</span><a href="https://music.lilyco42.top/app/">打开 Lyco Music ↗</a></header>
+<section><h1>B 站选曲</h1><p>搜索高赞单曲，过滤循环、合集和短片。粘贴视频链接或 BV 号可直接查看原投稿。</p>
+<form><input id="title" aria-label="歌名或视频链接" required maxlength="2500" placeholder="歌名、BV 号或 B 站视频链接"><input id="artist" aria-label="歌手" maxlength="80" placeholder="歌手（选填）"><button>查找视频</button></form>
+<div role="status" id="status"></div><div id="player"></div><div id="results"></div></section>
+<section><h2>批量转 MP3</h2><p>选择拥有使用权的本地音频或视频。文件留在本机，逐个转为 192 kbps MP3。每个文件最多 100 MB。</p>
+<label class="pick">选择本地文件<input id="files" hidden type="file" multiple accept="audio/*,video/*"></label><div id="jobs" aria-live="polite"></div></section>
+<footer>视频由 B 站播放器提供。转换使用 <a href="https://www.npmjs.com/package/@breezystack/lamejs/v/1.2.7">lamejs 1.2.7</a> · <a href="./LICENSE-lame.txt">许可说明</a></footer>
+<script type="module" src="./app.js"></script></html>

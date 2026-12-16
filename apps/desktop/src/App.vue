@@ -12,6 +12,7 @@ import Sidebar from './components/layout/Sidebar.vue'
 import TopBar from './components/layout/TopBar.vue'
 import PlayBar from './components/layout/PlayBar.vue'
 import AudioHost from './components/AudioHost.vue'
+import BiliFallback from './components/BiliFallback.vue'
 import ChangelogDialog from './components/ChangelogDialog.vue'
 import { toastText } from './lib/toast'
 
@@ -46,6 +47,7 @@ const isLyricWindow = computed(() => route.name === 'lyric-window' || location.h
 <template>
   <!-- <audio> 宿主：全应用只应存在一个，放在最外层避免路由切换时被销毁 -->
   <AudioHost />
+  <BiliFallback v-if="!isLyricWindow" />
 
   <!-- 桌面歌词窗口：透明背景，只有歌词本体 -->
   <RouterView v-if="isLyricWindow" />

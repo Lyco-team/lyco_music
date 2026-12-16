@@ -1,0 +1,9 @@
+name = "lyco-bili"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "bili.lilyco42.top", custom_domain = true }]
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
