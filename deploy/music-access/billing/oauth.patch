@@ -1,0 +1,189 @@
+--- a/oauth_server.py
++++ b/oauth_server.py
+@@ -29,0 +30 @@
++import lilyco_native
+@@ -87,0 +89 @@
++    lilyco_native.migrate(conn)
+@@ -345 +347 @@
+-<p class="foot">lain42.top 账号 · 授权可随时在「我的账户」撤销</p>
++<p class="foot">Lilyco 统一账号 · Lyco Music</p>
+@@ -350 +352 @@
+-        return HTMLResponse(doc)
++        return HTMLResponse(doc, headers={"Cache-Control":"no-store"})
+@@ -406,0 +409 @@
++        lilyco_native.install(app,self)
+@@ -440,109 +443,3 @@
+-            session = self._read_session(request)
+-            if not session:
+-                return self._page(
+-                    "登录 lain42.top",
+-                    self._login_form(client, fields),
+-                    "「%s」请求访问你的账号，先登录确认身份。" % client["name"],
+-                )
+-            return self._page(
+-                "确认授权",
+-                self._consent(client, session.get("un", ""), fields),
+-                "确认后浏览器会自动跳回客户端。",
+-            )
+-
+-        @app.post("/api/oauth/authorize")
+-        async def authorize_submit(request: Request):
+-            form = await request.form()
+-            data = {k: str(v) for k, v in form.items()}
+-            client_id = data.get("client_id", "")
+-            redirect_uri = data.get("redirect_uri", "")
+-            state = data.get("state", "")
+-            try:
+-                client = self._client(client_id)
+-            except HTTPException:
+-                return self._error_page("未知的客户端标识 client_id")
+-            if not self._redirect_ok(client, redirect_uri):
+-                return self._error_page("回调地址 redirect_uri 不在该客户端的登记范围内")
+-
+-            def back(**params):
+-                sep = "&" if "?" in redirect_uri else "?"
+-                merged = dict(params)
+-                merged["state"] = state
+-                return RedirectResponse(redirect_uri + sep + urlencode(merged), 302)
+-
+-            action = data.get("action", "")
+-            fields = {
+-                "client_id": client_id,
+-                "redirect_uri": redirect_uri,
+-                "state": state,
+-                "scope": data.get("scope", ""),
+-                "code_challenge": data.get("code_challenge", ""),
+-                "code_challenge_method": data.get("code_challenge_method", "S256"),
+-            }
+-
+-            if action == "deny":
+-                return back(error="access_denied")
+-
+-            if action == "login":
+-                ip = request.client.host if request.client else "?"
+-                if not self._allow_login(ip):
+-                    return self._error_page("尝试次数过多，请 10 分钟后再试")
+-                username = data.get("username", "").strip()
+-                password = data.get("password", "")
+-                conn = self.db()
+-                try:
+-                    row = conn.execute(
+-                        "SELECT * FROM users WHERE username=?", (username,)
+-                    ).fetchone()
+-                    if not row or not self._password_ok(password, row):
+-                        self._audit(conn, "login_failed", client_id, None, username[:24])
+-                        conn.commit()
+-                        return self._page(
+-                            "登录 lain42.top",
+-                            self._login_form(client, fields, username, "用户名或密码错误"),
+-                            "「%s」请求访问你的账号。" % client["name"],
+-                        )
+-                    response = self._page(
+-                        "确认授权",
+-                        self._consent(client, row["username"], fields),
+-                        "确认后浏览器会自动跳回客户端。",
+-                    )
+-                    self._set_session(response, row["id"], row["username"])
+-                    self._audit(conn, "login_ok", client_id, row["id"], "")
+-                    conn.commit()
+-                    return response
+-                finally:
+-                    conn.close()
+-
+-            if action == "approve":
+-                session = self._read_session(request)
+-                if not session:
+-                    return self._error_page("登录状态已失效，请重新发起授权")
+-                code = secrets.token_urlsafe(32)
+-                conn = self.db()
+-                try:
+-                    conn.execute(
+-                        "INSERT INTO oauth_codes(code, client_id, user_id, redirect_uri, scope,"
+-                        " code_challenge, code_challenge_method, expires_at, created_at)"
+-                        " VALUES(?,?,?,?,?,?,?,?,?)",
+-                        (
+-                            code,
+-                            client_id,
+-                            session["uid"],
+-                            redirect_uri,
+-                            fields["scope"] or SCOPE_DEFAULT,
+-                            fields["code_challenge"],
+-                            "S256",
+-                            _now() + CODE_TTL,
+-                            _now(),
+-                        ),
+-                    )
+-                    self._audit(
+-                        conn, "authorize_granted", client_id, session["uid"], fields["scope"]
+-                    )
+-                    conn.commit()
+-                finally:
+-                    conn.close()
+-                return back(code=code)
+-
+-            return self._error_page("未知的操作")
++            if "?" in redirect_uri or len(code_challenge)!=43:
++                return self._error_page("请使用标准客户端重新登录")
++            return lilyco_native.begin(self, fields)
+@@ -569,0 +467,2 @@
++            if type(payload.get("uid")) is int and payload["uid"] < 0:
++                return lilyco_native.info(self,payload)
+@@ -690,50 +589 @@
+-            prefill = html.escape(code.strip().upper())
+-            body = (
+-                '<form method="post" action="/studio/api/oauth/device">'
+-                '<input type="hidden" name="action" value="confirm">'
+-                '<label for="c">设备码</label>'
+-                '<input id="c" name="user_code" value="%s" maxlength="8" '
+-                'autocomplete="one-time-code" required '
+-                'style="letter-spacing:4px;text-transform:uppercase">'
+-                '<button type="submit">确认授权</button></form>'
+-            ) % prefill
+-            return self._page(
+-                "连接 Lyco Music",
+-                body,
+-                "在手机上打开 Lyco Music，把这里显示的 8 位设备码填到下面。",
+-            )
+-
+-        @app.post("/api/oauth/device")
+-        async def device_confirm(request: Request):
+-            form = await request.form()
+-            data = {k: str(v) for k, v in form.items()}
+-            user_code = data.get("user_code", "").strip().upper()
+-            session = self._read_session(request)
+-            if not session:
+-                return RedirectResponse("/studio/api/oauth/device?code=" + user_code, 302)
+-            conn = self.db()
+-            try:
+-                row = conn.execute(
+-                    "SELECT * FROM oauth_device WHERE user_code=?", (user_code,)
+-                ).fetchone()
+-                if not row or row["status"] != "pending" or row["expires_at"] < _now():
+-                    return self._page(
+-                        "设备码无效",
+-                        '<div class="err">这个设备码已过期或已被使用。</div>',
+-                        "请回到 Lyco Music 重新获取。",
+-                    )
+-                conn.execute(
+-                    "UPDATE oauth_device SET status='approved', user_id=? WHERE device_code=?",
+-                    (session["uid"], row["device_code"]),
+-                )
+-                self._audit(
+-                    conn, "device_approved", row["client_id"], session["uid"], user_code
+-                )
+-                conn.commit()
+-            finally:
+-                conn.close()
+-            return self._page(
+-                "已连接",
+-                '<div class="scope">授权完成，可以回到 Lyco Music 了。</div>',
+-                "应用会在几秒内自动完成登录。",
+-            )
++            return lilyco_native.device(self,code)
+@@ -749,0 +600 @@
++            conn.execute("BEGIN IMMEDIATE")
+@@ -797,0 +649 @@
++            conn.execute("BEGIN IMMEDIATE")
+@@ -801 +653 @@
+-            if not row:
++            if not row or row["client_id"] != data.get("client_id"):

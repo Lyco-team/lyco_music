@@ -1,5 +1,5 @@
 /**
- * lain42.top 账号授权（OAuth 2.0 设备码流程，RFC 8628）。
+ * Lilyco 统一账号授权（OAuth 2.0 设备码流程，RFC 8628）。
  *
  * 为什么移动端不用桌面端那套授权码 + loopback：
  * 手机上起一个 127.0.0.1 回调服务在 iOS/Android 上不可靠，
@@ -7,7 +7,7 @@
  * 而且协议处理器谁先注册谁生效，可能被别的 App 抢注后截获授权码。
  *
  * 设备码把「确认」这一步放回浏览器：App 只负责显示 8 位码并轮询，
- * 用户在任意一台已登录 lain42.top 的设备上点一下确认即可。
+ * 用户在任意一台已登录 lilyco42.top 的设备上点一下确认即可。
  * App 全程接触不到密码。
  */
 import AsyncStorage from '@react-native-async-storage/async-storage'

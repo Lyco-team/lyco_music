@@ -137,12 +137,15 @@ function copySubscription() {
               </p>
               <button v-if="membership.active" class="primary mt-4" :disabled="busy" @click="copySubscription">复制订阅链接</button>
             </div>
-            <form v-else-if="needsLink" class="mt-3 grid gap-3 text-sm" @submit.prevent="link">
+            <details v-else-if="needsLink" class="mt-3 text-sm">
+              <summary class="cursor-pointer py-3 text-ncm-accent">关联以前购买的音乐会员</summary>
+              <form class="grid gap-3" @submit.prevent="link">
               <p class="text-ncm-muted">已有音乐会员？验证原会员账号后，会员权益将关联到当前 Lilyco 账号。</p>
               <label>原会员账号<input v-model="username" autocomplete="username" required maxlength="128"></label>
               <label>原会员密码<input v-model="password" type="password" autocomplete="current-password" required maxlength="256"></label>
               <button class="primary" :disabled="busy || !username.trim() || !password">验证并关联会员</button>
-            </form>
+              </form>
+            </details>
           </div>
 
           <div class="mt-6 border-t border-ncm-divider pt-5">

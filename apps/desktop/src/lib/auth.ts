@@ -1,8 +1,8 @@
 /**
- * lain42.top 账号会话（OAuth 2.0 授权码 + PKCE）。
+ * Lilyco 账号会话（OAuth 2.0 授权码 + PKCE）。
  *
  * 之前这里是让用户把网站密码填进 App，再由渲染层 POST /login 换 JWT。
- * 现在改成 OAuth：密码只在 lain42.top 的页面里输入一次，App 只保存
+ * 现在改成 OAuth：密码只在 lilyco42.top 的页面里输入一次，App 只保存
  * 一张有期限、可撤销的令牌。撤销后服务端立即拒绝，不必等过期。
  *
  * 令牌的存放也收归主进程：safeStorage 用操作系统密钥库加密，
@@ -267,14 +267,14 @@ async function signOut(): Promise<void> {
 }
 
 function openRegistration(): void {
-  const url = 'https://lain42.top/account/'
+  const url = 'https://lilyco42.top/account/'
   if (native()?.openExternal) void native()!.openExternal!(url)
   else window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 const signedIn = computed(() => !!profile.value && !!session)
 const vip = computed(() => profile.value?.entitlements?.some(e =>
-  e.product === 'music_annual' && e.status === 'active' &&
+  ['music_annual', 'music_monthly', 'music_trial'].includes(e.product) && e.status === 'active' &&
   (!e.expires_at || (Number.isFinite(Date.parse(e.expires_at)) && Date.parse(e.expires_at) > Date.now()))
 ) ?? false)
 

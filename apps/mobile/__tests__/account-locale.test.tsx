@@ -26,9 +26,10 @@ describe('账户页语言切换', () => {
     expect(await screen.findByText('我的账户')).toBeTruthy()
     expect(screen.getByText('界面语言')).toBeTruthy()
 
+    expect(screen.getByText('用 Lilyco 账号登录')).toBeTruthy()
     fireEvent.press(screen.getByText('English'))
     await waitFor(() => expect(screen.getByText('My Account')).toBeTruthy())
     expect(screen.getByText('Language')).toBeTruthy()
-    expect(screen.getByText('Sign in with lain42.top account')).toBeTruthy()
+    expect(screen.getByText('Sign in with your Lilyco account')).toBeTruthy()
   })
 })

@@ -16,7 +16,7 @@ onMounted(() => void account.restore())
       <UserRound :size="29" class="text-ncm-accent" />
       <div>
         <h1 class="text-[28px] font-bold text-ncm-fg">{{ t('page.account', '我的账户') }}</h1>
-        <p class="text-sm text-ncm-faint">使用 lain42.top 账号登录，同步识别真实购买权益。</p>
+        <p class="text-sm text-ncm-faint">使用 Lilyco 账号登录，同步识别真实购买权益。</p>
       </div>
     </div>
 
@@ -34,7 +34,7 @@ onMounted(() => void account.restore())
         </div>
         <div>
           <div class="text-lg font-semibold">{{ account.profile.value.username }}</div>
-          <p class="text-sm text-ncm-faint">账户 ID：{{ account.profile.value.account_id }}</p>
+          <p class="text-sm text-ncm-faint">音乐资料 ID：{{ account.profile.value.account_id }}</p>
         </div>
         <span v-if="account.vip.value" class="ml-auto rounded-full bg-ncm-accent px-3 py-1 text-xs text-white">{{ t('acct.vip', '音乐会员有效') }}</span>
       </div>
@@ -47,14 +47,14 @@ onMounted(() => void account.restore())
     </div>
 
     <div v-else class="rounded-2xl border border-ncm-divider bg-white p-7 shadow-sm">
-      <h2 class="text-xl font-semibold">{{ t('acct.login', '用 lain42.top 账号登录') }}</h2>
+      <h2 class="text-xl font-semibold">{{ t('acct.login', '用 Lilyco 账号登录') }}</h2>
       <p class="mt-2 text-sm text-ncm-faint">
-        点击下方按钮后会在系统浏览器里打开 lain42.top 的授权页，登录并确认后自动回到这里。
+        点击下方按钮后会在系统浏览器里打开 Lilyco 主站登录页，登录并确认后自动回到这里。
       </p>
       <ul class="mt-5 space-y-2 text-sm text-ncm-muted">
         <li class="flex items-start gap-2">
           <ShieldCheck :size="17" class="mt-0.5 shrink-0 text-ncm-accent" />
-          <span>密码只输入在 lain42.top 的页面上，本应用不会接触你的密码。</span>
+          <span>密码只输入在 lilyco42.top 的页面上，本应用不会接触你的密码。</span>
         </li>
         <li class="flex items-start gap-2">
           <Globe :size="17" class="mt-0.5 shrink-0 text-ncm-accent" />
