@@ -23,7 +23,8 @@ import type { LxMusicInfo } from './runtime'
 
 export function toMusicInfo(item: MusicItem): LxMusicInfo {
   const id = item.id === undefined || item.id === null ? '' : String(item.id)
-  const songmid = item.songmid === undefined || item.songmid === null ? id : String(item.songmid)
+  const rawId = item.songmid === undefined || item.songmid === null ? id : String(item.songmid)
+  const songmid = item.source === 'kw' ? rawId.replace(/^MUSIC_/i, '') : rawId
   const hash = typeof item.hash === 'string' ? item.hash : ''
   const contentId = typeof item.contentId === 'string' ? item.contentId : ''
 

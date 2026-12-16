@@ -106,6 +106,7 @@ export async function resolveWithFallback(
   let previewCandidate: FallbackOutcome | null = null
 
   if (skip !== item.source) {
+    let directFailure: FallbackError | undefined
     try {
       const info = await getSource(item.source).getMusicUrl(item, quality)
       if (!info.isPreview) {
@@ -140,8 +141,9 @@ export async function resolveWithFallback(
         status: 'failed',
         reason: summarizeSourceError(e),
       })
-      if (!opts.fullOnly && (opts.allowCrossSource === false || !isUnplayableMessage(message))) {
-        throw new FallbackError(message, attempts, e)
+      const transient = /timeout|timed out|failed to fetch|network|超时|频控|限流|HTTP (429|5\d\d)/i.test(message)
+      if (!opts.fullOnly && (opts.allowCrossSource === false || (!transient && !isUnplayableMessage(message)))) {
+        directFailure = new FallbackError(message, attempts, e)
       }
     }
 
@@ -166,6 +168,7 @@ export async function resolveWithFallback(
         // 脚本池不可用，继续走跨源正版查找
       }
     }
+    if (directFailure) throw directFailure
   } else {
     attempts.push({
       source: item.source,
@@ -228,14 +231,32 @@ export async function resolveWithFallback(
   }
   const { fullSources, previewSources } = await candidateSources(item.source, avoid)
 
+  // 并行查找候选歌曲，按原优先级逐个取流，避免并行触发播放计费。
+  const findRecording = async (id: SourceId) => {
+    const source = getSource(id)
+    if (!source.musicSearch) return null
+    const found = await source.musicSearch(keyword, 1, 15)
+    const match = pickBestMatch(item, found.list, avoid)
+    if (match || id !== 'mg') return match
+    const feat = item.name.match(/^(.+?)\s*[(（](?:feat\.?|featuring|ft\.?)\s+([^）)]+)[）)]$/i)
+    if (!feat) return null
+    const artist = item.singer.split(/[（(]/)[0]?.trim()
+    if (!artist) return null
+    const alternate = await source.musicSearch([artist, feat[2], feat[1]].join(' '), 1, 15)
+    return pickBestMatch(item, alternate.list, avoid)
+  }
+  const searches = new Map(fullSources.map(id => [id, findRecording(id).then(
+    match => ({ match }), (error: unknown) => ({ error }),
+  )] as const))
   const probeSource = async (
     id: SourceId,
   ): Promise<{ kind: 'full' | 'preview'; outcome: FallbackOutcome } | null> => {
     const source = getSource(id)
     if (!source.musicSearch) return null
     try {
-      const found = await source.musicSearch(keyword, 1, 15)
-      const match = pickBestMatch(item, found.list, avoid)
+      const result = await searches.get(id)
+      if (result && 'error' in result) throw result.error
+      const match = result ? result.match : await findRecording(id)
       if (!match) {
         attempts.push({
           source: id,
@@ -250,7 +271,7 @@ export async function resolveWithFallback(
       try { info = await getSource(match.source).getMusicUrl(match, quality) }
       catch (e) { originalError = e }
       let viaScript = false
-      if ((!info || info.isPreview) && opts.fullOnly && sourcePool.list().some(s => s.enabled)) {
+      if ((!info || info.isPreview) && !PREVIEW_ONLY_SOURCES.has(id) && sourcePool.list().some(s => s.enabled)) {
         try {
           const resolved = await sourcePool.getMusicUrl(match.source, toMusicInfo(match), quality, { timeoutMs: 3500 })
           if (/^https:\/\//i.test(resolved.url)) {

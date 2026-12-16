@@ -405,6 +405,22 @@ jobs:
             exit 1
           fi
 
+      - name: Verify required packages and bundle the optional local client
+        shell: bash
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          for suffix in windows-x64.msi windows-setup.exe windows-x64-portable.exe macos-arm64.dmg macos-x64.dmg linux-x86_64.AppImage android-universal.apk ios-unsigned.ipa; do
+            test -s "release-files/Lyco.Music-$VERSION-$suffix" || { echo "::error::Missing $suffix"; exit 1; }
+          done
+          node deploy/bili/test.mjs
+          node --check deploy/bili/client/lyco-bili.mjs
+          mkdir -p supplement
+          tar -czf "supplement/Lyco.Music-$VERSION-local-match-linux-noarch.tar.gz" deploy/bili/{client,public,README.md}
+          cp deploy/bili/README.md supplement/INSTALL.md
+          (cd release-files && sha256sum *) > supplement/SHA256SUMS
+          (cd supplement && sha256sum INSTALL.md *.tar.gz >> SHA256SUMS)
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
@@ -416,7 +432,7 @@ jobs:
           body: |
             ## Lyco Music 全平台发布
 
-            网易云音乐风格 UI 重制版，桌面端与移动端共用同一套内核（@lxmn/core）。
+            修复音频启动超时，改进自动换源、合作歌手匹配和 LX 取流状态显示。网页版可选用本机匹配，原播放栏继续控制播放。
 
             ### 下载
             | 平台 | 文件 | 说明 |
@@ -428,13 +444,13 @@ jobs:
             | iOS | `Lyco.Music-*-ios-unsigned.ipa` | 未签名，需自行签名或用 AltStore 侧载 |
             | Linux | `Lyco.Music-*-linux-*.AppImage` | chmod +x 后直接运行 |
 
-            ### 会员与音源订阅
-            1. 打开 https://lain42.top/shop/ 用积分购买「音乐会员 · 年卡」（¥128/年）
-            2. 在「我的账户」复制订阅链接
-            3. 在客户端「会员」页粘贴链接并激活，即可一键补全全部第三方音源
-
-            > 未签名安装包会被系统提示，这是正常的。
-          files: release-files/*
+            ### 安装与校验
+            Windows 使用 MSI 或 EXE，未做代码签名。Linux 需要图形桌面和 FUSE。Android 请在升级前备份数据，签名不一致时请勿卸载原应用。
+            可选的 Linux 本机匹配组件单独打包，需要 Node.js 22+、curl、yt-dlp、FFmpeg 和 systemd。参阅 INSTALL.md。仅处理有权使用的音频，搜索和转码由本机执行。
+            下载 SHA256SUMS 并核对安装包的 SHA-256 后再运行。
+          files: |
+            release-files/*
+            supplement/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

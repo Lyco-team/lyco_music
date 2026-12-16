@@ -154,9 +154,24 @@ onMounted(() => {
     // 换 src 会把 playbackRate 重置成 1，必须每次重新灌
     applyRate()
     armWatchdog()
-    try { await a.play() } catch (e) {
-      if (e instanceof Error && e.name === 'AbortError') return
+    // 首次加载时 recoverStreamError 会跳过，必须让本次 play 的等待结束。
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        a.play(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Audio startup timeout')), LOAD_TIMEOUT_MS)
+        }),
+      ])
+    } catch (e) {
+      if (a === el.value && a.getAttribute('src') === url && !(e instanceof Error && e.name === 'NotAllowedError')) {
+        a.pause()
+        a.removeAttribute('src')
+        a.load()
+      }
       throw e
+    } finally {
+      clearTimeout(timer)
     }
   })
 })
@@ -200,13 +215,18 @@ watch(() => player.state.playing, p => {
   const a = el.value
   if (!a || !a.src) return
   if (p) {
+    if (!a.paused) return
     markAudioGestureUnlocked()
     void (async () => {
       if (graphReady()) await resumeAudioGraph()
       await a.play()
     })().catch((e: unknown) => {
       // 自动播放被系统拦下不算故障，保持暂停态等用户点
-      if (e instanceof Error && e.name === 'NotAllowedError') return
+      if (e instanceof Error && e.name === 'NotAllowedError') {
+        player.setPlaying(false)
+        player.setError('浏览器阻止了播放，请再次点击播放')
+        return
+      }
       void player.recoverStreamError()
     })
   } else {

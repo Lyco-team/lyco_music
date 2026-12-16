@@ -117,6 +117,7 @@ async function tryDomesticWyPlay(songInfo: MusicItem): Promise<MusicUrlInfo | nu
   if (!/^\d+$/.test(id)) return null
   try {
     const res = await fetch(`/api/play?key=${encodeURIComponent('wy:' + id)}`, {
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store',
       credentials: 'same-origin',
     })

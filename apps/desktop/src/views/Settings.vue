@@ -7,7 +7,7 @@
  * 有人喜欢干净、有人屏幕是 1080p 带缩放（纹理在高 DPI 下会糊），
  * 所以每一档都必须能关掉。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Check, FileCode2, Layers, Palette, Sparkles, ThumbsDown, Trash2 } from 'lucide-vue-next'
 import { useTexture, type TextureId } from '@/lib/texture'
 import { useTheme, SKINS, type SkinId } from '@/lib/theme'
@@ -90,7 +90,12 @@ async function refreshPool(): Promise<void> {
   poolInfo.value = sourcePool.list()
 }
 
-onMounted(() => { void refreshPool() })
+let poolTimer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  void refreshPool()
+  poolTimer = setInterval(() => { poolInfo.value = sourcePool.list() }, 1000)
+})
+onUnmounted(() => clearInterval(poolTimer))
 
 /** 某个音源在池子里的运行状态（没有运行记录时返回 undefined） */
 function poolState(id: string) {
@@ -419,7 +424,8 @@ const SKIN_DESC: Record<SkinId, string> = {
             </div>
             <p class="mt-0.5 truncate text-[11px] text-ncm-fainter" :title="s.origin">{{ s.origin || t('本地导入') }}</p>
             <p v-if="poolState(s.id)" class="mt-0.5 text-[11px]" :class="poolState(s.id)!.lastError ? 'text-red-500' : 'text-ncm-fainter'">
-              {{ poolState(s.id)!.lastError ? tf('取流失败：{err}', { err: poolState(s.id)!.lastError || t('未知错误') }) : tf('成功 {ok} · 失败 {fail}', { ok: poolState(s.id)!.ok, fail: poolState(s.id)!.fail }) }}
+              {{ tf('成功 {ok} · 失败 {fail}', { ok: poolState(s.id)!.ok, fail: poolState(s.id)!.fail }) }}
+              <span v-if="poolState(s.id)!.lastError"> · {{ poolState(s.id)!.lastError }}</span>
             </p>
           </div>
           <button

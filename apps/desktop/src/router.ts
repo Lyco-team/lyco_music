@@ -1,3 +1,4 @@
+import SettingsView from './views/Settings.vue'
 import { musicWeb } from './lib/web-account'
 import { createRouter, createWebHashHistory } from 'vue-router'
 
@@ -13,7 +14,7 @@ const routes = [
   { path: '/downloads', name: 'downloads', component: () => import('./views/Downloads.vue') },
   { path: '/import', name: 'import', component: () => import('./views/Import.vue') },
   { path: '/friends', name: 'friends', component: () => import('./views/Friends.vue') },
-  { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
+  { path: '/settings', name: 'settings', component: SettingsView },
   // 桌面歌词窗口（独立 BrowserWindow 加载这个路由）
   { path: '/lyric-window', name: 'lyric-window', component: () => import('./views/DesktopLyric.vue') },
 ]

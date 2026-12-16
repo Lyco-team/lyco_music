@@ -51,3 +51,22 @@ it('chooses the lossless edition when MP3 resolves first',async()=>{
   pool.list.mockReturnValue([])
   expect((await resolveWithFallback(item,'flac',{fullOnly:true})).item.songmid).toBe(13)
 })
+
+it('tries enabled LX scripts on the requested platform after a native network failure', async () => {
+  registerSource('wy', { id:'wy', getMusicUrl:async()=>{ throw new Error('Failed to fetch') } } as unknown as MusicSource)
+  pool.list.mockReturnValue([{enabled:true}])
+  pool.getMusicUrl.mockResolvedValue({url:'https://test.invalid/song.mp3'})
+  const result = await resolveWithFallback(track,'128k',{allowCrossSource:false})
+  expect(result.info.url).toBe('https://test.invalid/song.mp3')
+})
+
+it('automatically switches after a timeout and finds the featured recording on Migu', async () => {
+  const original = {...track,source:'kw',name:'Cry For Me (feat. Ami)',singer:'Michita (ミチタ)',interval:'05:02'} as MusicItem
+  registerSource('kw',{id:'kw',getMusicUrl:async()=>{throw new Error('timeout')}} as unknown as MusicSource)
+  registerSource('mg',{id:'mg',musicSearch:async(q:string)=>({list:q==='Michita Ami Cry For Me'?[{...original,source:'mg',singer:'Michita'}]:[]}),
+    getMusicUrl:async()=>({url:'https://test.invalid/matched.mp3'})} as unknown as MusicSource)
+  pool.list.mockReturnValue([])
+  const result = await resolveWithFallback(original,'320k')
+  expect(result.switched).toBe(true)
+  expect(result.item.source).toBe('mg')
+})

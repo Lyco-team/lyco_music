@@ -116,7 +116,7 @@ function onSearchKeydown(e: KeyboardEvent): void {
       class="relative flex h-11 min-w-[160px] max-w-[430px] flex-1 items-center gap-3 rounded-xl border border-ncm-divider bg-white px-4 focus-within:border-ncm-accent [app-region:no-drag]"
     >
       <Search :size="18" :stroke-width="1.8" class="shrink-0 text-ncm-faint" aria-hidden="true" />
-      <input
+      <input name="topbar-search"
         v-model="keyword"
         type="search"
         :placeholder="t('topbar.search')"

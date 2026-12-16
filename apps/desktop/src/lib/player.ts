@@ -8,6 +8,7 @@
  * （移动端 tsconfig 里 types: []，连 DOM lib 都没有），
  * 所以这里只维护数据，真正的播放元素由组件持有并回灌进度。
  */
+import { localMatchingEnabled, matchRecording } from './local-match'
 import { computed, reactive, readonly, watch } from 'vue'
 import {
   FallbackError,
@@ -335,6 +336,7 @@ export function setStopHandler(fn: (() => void) | null): void {
  * 的落地：旧歌继续唱比报错更让人困惑，因为它伪装成「新歌加载中」。
  */
 function stopPlayback(): void {
+  clearMatch()
   state.playing = false
   state.url = ''
   stopAudio?.()
@@ -370,6 +372,14 @@ let streamAttempt = 0
  * 绝不能覆盖当前曲目的音频地址或状态（修复旧歌串播与 stale playingItem 复用 bug）。
  */
 let playToken = 0
+let localJob: AbortController | undefined
+let matchedUrl = ''
+function clearMatch(): void {
+  localJob?.abort()
+  localJob = undefined
+  if (matchedUrl) URL.revokeObjectURL(matchedUrl)
+  matchedUrl = ''
+}
 let selection = 0
 if (typeof window !== 'undefined') window.addEventListener('music-session-ended', () => {
   selection++; playToken++; lyricToken++; lyricRequest++
@@ -447,6 +457,7 @@ async function resolveAndPlay(
       state.sourceSwitched = played.source !== queueItem.source
       if (!state.picUrl && played.picUrl) state.picUrl = played.picUrl
       deliveredToAudio = true
+      if (info.isPreview) state.trialRetried = true
       if (playUrl) await playUrl(info.url)
       if (token !== playToken) return
       state.playing = true
@@ -464,6 +475,13 @@ async function resolveAndPlay(
       return
     } catch (e) {
       if (token !== playToken) return
+      if (deliveredToAudio && e instanceof Error && e.name === 'NotAllowedError') {
+        state.playing = false
+        state.loading = false
+        state.error = describePlayError(e)
+        toast(state.error)
+        return
+      }
       lastErr = e
       if (e instanceof FallbackError) {
         collectedAttempts = mergeAttempts(collectedAttempts, e.attempts)
@@ -492,8 +510,49 @@ async function resolveAndPlay(
   state.actualSource = null
   state.actualSourceLabel = ''
   state.sourceSwitched = false
-  state.error = describePlayError(lastErr)
   stopPlayback()
+  if (musicWeb && allowCrossSource && item.source !== 'local' && collectedAttempts.length && localMatchingEnabled()) {
+    const job = new AbortController()
+    localJob = job
+    const timeout = setTimeout(() => job.abort(), 185000)
+    try {
+      const match = await matchRecording(queueItem, job.signal)
+      if (token !== playToken || localJob !== job) return
+      if (match && !job.signal.aborted && playUrl) {
+        await access('play', queueItem, true)
+        if (token !== playToken || localJob !== job) return
+        matchedUrl = URL.createObjectURL(match.blob)
+        state.url = matchedUrl
+        state.streamFormat = 'MP3 · 192 kbps'
+        state.playingItem = queueItem
+        state.actualSourceLabel = '匹配版本'
+        state.isPreview = false
+        state.trialRetried = false
+        await playUrl(matchedUrl)
+        if (token !== playToken || localJob !== job) return
+        state.playing = true
+        state.loading = false
+        void library.recordPlay(queueItem).catch(() => undefined)
+        return
+      }
+    } catch (e) {
+      if (token !== playToken || localJob !== job) return
+      if (e instanceof Error && e.name === 'NotAllowedError' && matchedUrl) {
+        state.playing = false
+        state.error = describePlayError(e)
+        state.loading = false
+        return
+      }
+      stopPlayback()
+      state.playingItem = null
+      state.actualSourceLabel = ''
+      if (!(e instanceof TypeError)) lastErr = e
+    } finally {
+      clearTimeout(timeout)
+      if (localJob === job) localJob = undefined
+    }
+  }
+  state.error = describePlayError(lastErr)
   state.loading = false
 }
 
@@ -1028,7 +1087,14 @@ export function usePlayer() {
    */
   function toggle(): void {
     const item = current.value
-    if (!item) return
+    if (!item) {
+      toast('播放列表为空，请先搜索并选择一首歌')
+      return
+    }
+    if (state.loading) {
+      toast('正在加载音频，请稍候')
+      return
+    }
     if (!state.url) {
       // 还没取到地址（比如首次点播放），走完整的取流流程
       void play(item)
@@ -1084,8 +1150,10 @@ export function usePlayer() {
       return { ok: false, message: `${sourceDisplayName(target)} 暂不可用` }
     }
 
+    const originalToken = playToken
     const label = sourceDisplayName(target)
     const candidate = queueItem.source === target ? queueItem : await findSameSong(queueItem, target)
+    if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
     if (!candidate) {
       state.sourceAttempts = mergeAttempts(state.sourceAttempts, [{
         source: target,
@@ -1099,7 +1167,11 @@ export function usePlayer() {
     let outcome
     try {
       await access('play', queueItem)
-      outcome = await resolveWithFallback(candidate, state.preferredQuality, { allowCrossSource: false, fullOnly: membersOnlyFull() })
+      // 仅手动点选 Apple 官方试听时允许片段，会员自动播放仍只匹配完整版。
+      outcome = await resolveWithFallback(candidate, state.preferredQuality, {
+        allowCrossSource: false, fullOnly: target !== 'it' && membersOnlyFull(),
+      })
+      if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
       await access('play', queueItem, true)
     } catch (e) {
       if (e instanceof FallbackError) {
@@ -1115,9 +1187,14 @@ export function usePlayer() {
       return { ok: false, message: `${label} 不可播放：${summarizeSourceError(e)}` }
     }
 
+    if (originalToken !== playToken) return { ok: false, message: '已切换曲目' }
     const token = ++playToken
+    clearMatch()
     state.manualSource = target
-    state.trialRetried = false
+    state.trialRetried = !!outcome.info.isPreview
+    state.isPreview = !!outcome.info.isPreview
+    state.loading = false
+    pendingResume = null
     state.error = ''
     state.sourceAttempts = mergeAttempts(state.sourceAttempts, outcome.attempts)
     state.url = outcome.info.url
@@ -1146,7 +1223,7 @@ export function usePlayer() {
       return {
         ok: true,
         isPreview: state.isPreview,
-        message: state.isPreview ? `已切换到 ${label}（试听）` : `已切换到 ${label}`,
+        message: target === 'it' ? '正在播放 Apple 官方试听片段' : state.isPreview ? `已切换到 ${label}（试听）` : `已切换到 ${label}`,
       }
     } catch (e) {
       if (token !== playToken) return { ok: false, message: '已切换曲目' }
@@ -1253,7 +1330,7 @@ export function usePlayer() {
       try { localStorage.setItem(RATE_KEY, String(v)) } catch { /* 隐私模式写不进去 */ }
     },
     RATE_OPTIONS: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const,
-    setPlaying: (p: boolean) => { state.playing = p },
+    setPlaying: (p: boolean) => { state.playing = p; if (p) state.error = '' },
     setError: (msg: string) => { state.error = msg },
     clearError: () => { state.error = '' },
   }

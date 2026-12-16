@@ -152,8 +152,17 @@ export class SourcePool {
       }
       if (!st.script.supports(source)) continue
 
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        const url = await st.script.getMusicUrl(source, musicInfo, quality)
+        const url = await Promise.race([
+          st.script.getMusicUrl(source, musicInfo, quality),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('LX 取流超时')), opts.timeoutMs ?? 8000)
+          }),
+        ])
+        if (source === 'kw' && /\/(?:588957081|004Gmy54cGDqK)\.mp3(?:[?#]|$)/i.test(url)) {
+          throw new Error('酷我返回占位音频')
+        }
         st.ok += 1
         st.streak = 0
         st.lastError = undefined
@@ -164,6 +173,8 @@ export class SourcePool {
         st.streak += 1
         st.lastError = msg
         errors.push(st.entry.name + ': ' + msg)
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
       }
     }
     throw new Error('[lxmn/lx] 所有音源脚本都无法提供该歌曲：' + errors.slice(0, 3).join(' | '))

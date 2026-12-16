@@ -20,6 +20,7 @@ export function isRetriablePlayError(e: unknown): boolean {
   const msg = e instanceof Error ? e.message : String(e ?? '')
   if (/NotAllowedError|AbortError/i.test(name + msg)) return false
   // Chromium 的媒体错误原文，最常见的就是 "no supported source was found"
+  if (msg === 'Audio startup timeout') return true
   if (/NotSupportedError/i.test(name)) return true
   if (/no supported source|Failed to load|MEDIA_ERR|MEDIA_ELEMENT/i.test(msg)) return true
   // 取流阶段的「这个源放不了」同样值得换源

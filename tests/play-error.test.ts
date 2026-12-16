@@ -17,6 +17,10 @@ function err(name: string, message: string): Error {
 }
 
 describe('isRetriablePlayError', () => {
+  it('音频启动超时应换源重试', () => {
+    expect(isRetriablePlayError(new Error('Audio startup timeout'))).toBe(true)
+  })
+
   it('Chromium 的 no supported source 必须重试', () => {
     expect(isRetriablePlayError(
       err('NotSupportedError', 'Failed to load because no supported source was found.'),

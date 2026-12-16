@@ -1081,6 +1081,7 @@ const switching = ref('')
 
 const activeSourceId = computed<SourceId | null>(() => state.actualSource ?? state.playingItem?.source ?? current.value?.source ?? null)
 const actualSourceDisplay = computed(() => {
+  if (state.actualSourceLabel === '匹配版本') return '匹配版本'
   const id = activeSourceId.value
   const actual = state.playingItem
   if (id === 'wy' && actual && current.value?.source === id &&
@@ -1231,11 +1232,14 @@ function playFromQueue(i: number): void {
           class="absolute bottom-[140px] left-1/2 flex h-[49px] w-[330px] -translate-x-1/2 items-center justify-center gap-2 rounded-pill bg-black/70 px-4 backdrop-blur"
         >
           <template v-if="state.loading">
-            <span class="text-[14px] text-white">{{ t('pl.fetching', '正在获取播放地址…') }}</span>
+            <span class="text-[14px] text-white">{{ t('pl.fetching', '正在匹配歌曲…') }}</span>
           </template>
           <template v-else>
             <span class="truncate text-[14px] text-ncmd-accent" :title="state.error">{{ state.error }}</span>
           </template>
+          <button v-if="current && current.source !== 'local' && !state.url" type="button" class="shrink-0 underline" :disabled="!!switching" @click.stop="switchSource('it')">
+            {{ switching === 'it' ? '查找中…' : 'Apple 试听' }}
+          </button>
         </div>
       </div>
 
@@ -1247,6 +1251,7 @@ function playFromQueue(i: number): void {
           <button
             type="button"
             class="shrink-0 rounded-[3px] border border-ncmd-muted px-1.5 text-[11px] leading-[17px] text-ncmd-muted transition-colors hover:border-ncmd-accent hover:text-ncmd-fg"
+            v-if="state.actualSourceLabel !== '匹配版本'"
             :data-actual-source="activeSourceId || ''"
             data-source-switcher="true"
             title="点击切换播放来源"
@@ -1515,7 +1520,7 @@ function playFromQueue(i: number): void {
                   >去登录</button>
                 </div>
                 <form v-else class="flex flex-col gap-2" @submit.prevent="submitSiteComment">
-                  <textarea
+                  <textarea name="player-comment"
                     v-model="siteDraft"
                     rows="2"
                     maxlength="500"
@@ -1709,7 +1714,7 @@ function playFromQueue(i: number): void {
           type="button"
           class="mx-1 flex size-[52px] shrink-0 items-center justify-center rounded-full bg-ncmd-surface text-white transition-colors hover:bg-ncmd-elevated disabled:cursor-not-allowed disabled:opacity-40"
           :aria-label="state.playing ? '暂停' : '播放'"
-          :disabled="state.loading || !current"
+          :aria-busy="state.loading"
           @click="player.toggle()"
         >
           <Pause v-if="state.playing" :size="24" :stroke-width="0" fill="currentColor" aria-hidden="true" />
@@ -1738,7 +1743,7 @@ function playFromQueue(i: number): void {
           <svg viewBox="0 0 24 24" class="size-[19px] stroke-current" fill="none" stroke-width="1.8">
             <path d="M4 9v6h3l4 3V6L7 9H4ZM16 9a4 4 0 0 1 0 6" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <input
+          <input name="player-volume"
             type="range"
             min="0"
             max="100"
@@ -1802,7 +1807,7 @@ function playFromQueue(i: number): void {
       </div>
       <p v-if="addHint" class="border-t border-ncmd-elevated bg-ncmd-accent/10 px-4 py-1.5 text-[12px] text-ncmd-accent">{{ addHint }}</p>
       <form class="flex items-center gap-2 border-t border-ncmd-elevated p-2.5" @submit.prevent="addCurrentToNew">
-        <input
+        <input name="player-playlist"
           v-model="addNewName"
           type="text"
           maxlength="40"
@@ -1922,7 +1927,7 @@ function playFromQueue(i: number): void {
       <div class="mt-3 flex items-end justify-between gap-1">
         <div v-for="(band, i) in eq.bands" :key="band" class="flex flex-1 flex-col items-center gap-1">
           <span class="text-[10px] tabular-nums text-ncmd-dim">{{ (eq.gains.value[i] ?? 0) > 0 ? '+' : '' }}{{ eq.gains.value[i] ?? 0 }}</span>
-          <input
+          <input :name="'player-eq-' + i"
             type="range" min="-12" max="12" step="0.5"
             :value="eq.gains.value[i] ?? 0"
             :disabled="!eq.enabled.value"
@@ -1951,17 +1956,17 @@ function playFromQueue(i: number): void {
         <p v-if="sound.failure.value" class="mt-1 text-[11px] text-red-400">{{ sound.failure.value }}</p>
         <div class="mt-2 flex items-center gap-2">
           <span class="w-[52px] shrink-0 text-[12px] text-ncmd-muted">混响</span>
-          <input type="range" min="0" max="100" step="1" :value="Math.round(sound.reverb.value * 100)" class="h-1 flex-1 accent-[#e83a45]" aria-label="混响强度" @input="sound.setReverbAmount(Number(($event.target as HTMLInputElement).value) / 100)" />
+          <input name="player-reverb" type="range" min="0" max="100" step="1" :value="Math.round(sound.reverb.value * 100)" class="h-1 flex-1 accent-[#e83a45]" aria-label="混响强度" @input="sound.setReverbAmount(Number(($event.target as HTMLInputElement).value) / 100)" />
           <span class="w-[36px] shrink-0 text-right text-[11px] tabular-nums text-ncmd-dim">{{ Math.round(sound.reverb.value * 100) }}%</span>
         </div>
         <div class="mt-2 flex items-center gap-2">
           <span class="w-[52px] shrink-0 text-[12px] text-ncmd-muted">环绕</span>
-          <input type="range" min="0" max="100" step="1" :value="Math.round(sound.panner.value * 100)" class="h-1 flex-1 accent-[#e83a45]" aria-label="环绕强度" @input="sound.setPannerAmount(Number(($event.target as HTMLInputElement).value) / 100)" />
+          <input name="player-panner" type="range" min="0" max="100" step="1" :value="Math.round(sound.panner.value * 100)" class="h-1 flex-1 accent-[#e83a45]" aria-label="环绕强度" @input="sound.setPannerAmount(Number(($event.target as HTMLInputElement).value) / 100)" />
           <span class="w-[36px] shrink-0 text-right text-[11px] tabular-nums text-ncmd-dim">{{ Math.round(sound.panner.value * 100) }}%</span>
         </div>
         <div class="mt-2 flex items-center gap-2">
           <span class="w-[52px] shrink-0 text-[12px] text-ncmd-muted">变调</span>
-          <select :value="sound.semitones.value" class="rounded-[6px] border border-ncmd-elevated bg-ncmd-bg px-2 py-1 text-[12px] text-ncmd-fg outline-none focus:border-ncmd-accent" aria-label="升降调" @change="sound.setSemitones(Number(($event.target as HTMLSelectElement).value))">
+          <select name="player-pitch" :value="sound.semitones.value" class="rounded-[6px] border border-ncmd-elevated bg-ncmd-bg px-2 py-1 text-[12px] text-ncmd-fg outline-none focus:border-ncmd-accent" aria-label="升降调" @change="sound.setSemitones(Number(($event.target as HTMLSelectElement).value))">
             <option v-for="v in sound.PITCH_OPTIONS" :key="v" :value="v">{{ v === 0 ? '原调' : (v > 0 ? '+' + v : String(v)) + ' 半音' }}</option>
           </select>
           <span class="text-[11px] leading-[15px] text-ncmd-dim">变调会同时改变速度</span>
