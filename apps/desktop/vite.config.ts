@@ -19,5 +19,19 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'chrome120',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/')
+          if (normalized.includes('/node_modules/')) {
+            if (/\/node_modules\/(@vue|vue|vue-router)\//.test(normalized)) return 'vendor-vue'
+            if (/\/node_modules\/(reka-ui|lucide-vue-next|class-variance-authority|clsx|tailwind-merge)\//.test(normalized)) {
+              return 'vendor-ui'
+            }
+          }
+          if (normalized.includes('/packages/core/')) return 'lxmn-core'
+        },
+      },
+    },
   },
 })

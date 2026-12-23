@@ -5,15 +5,16 @@
  */
 import { Music2, Compass, Library, Menu, X } from 'lucide-vue-next'
 import './styles/compact.css'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useScrollMemory } from './lib/scroll-memory'
 import Sidebar from './components/layout/Sidebar.vue'
 import TopBar from './components/layout/TopBar.vue'
 import PlayBar from './components/layout/PlayBar.vue'
 import AudioHost from './components/AudioHost.vue'
-import ChangelogDialog from './components/ChangelogDialog.vue'
 import { toastText } from './lib/toast'
+
+const ChangelogDialog = defineAsyncComponent(() => import('./components/ChangelogDialog.vue'))
 
 const route = useRoute()
 const showMenu = ref(false)
@@ -64,7 +65,7 @@ const isLyricWindow = computed(() => route.name === 'lyric-window' || location.h
         <TopBar class="music-header h-topbar shrink-0" />
 
         <!-- 主内容区：实测左内边距 49px -->
-        <main ref="mainEl" :data-view="route.name" class="min-h-0 flex-1 overflow-y-auto px-[49px] pb-6">
+        <main tabindex="-1" ref="mainEl" :data-view="route.name" class="min-h-0 flex-1 overflow-y-auto px-[49px] pb-6">
           <RouterView />
         </main>
       </div>
