@@ -2,8 +2,9 @@ import { computed, ref } from 'vue'
 import { syncMembershipFromSubUrl, unbindWebMembershipAndSync } from './account-bridge'
 import { reloadLibraryFromStorage } from './sync'
 import { reconcileWebAccountScope, resolveWebDisplayName } from './web-account-isolation'
+import { normalizeAvatarUrl } from './avatar-image'
 
-export const musicWeb = typeof location !== 'undefined' && location.origin === 'https://music.lilyco42.top'
+export { musicWeb } from './web-local'
 
 export interface WebProfile {
   subject: string
@@ -13,6 +14,7 @@ export interface WebProfile {
 }
 
 export interface WebMembership {
+  source?: 'lilyco'
   username: string
   active: boolean
   linked: boolean
@@ -24,13 +26,14 @@ interface ApiMeResponse {
   ok?: boolean
   uid?: string
   nick?: string
+  avatar?: string
   lilyco?: {
     enabled?: boolean
     signedIn?: boolean
     subject?: string | null
     username?: string | null
     customNick?: string | null
-    membership?: { linked?: boolean; active?: boolean; plan?: { id: string; expires_at?: string | null } | null } | null
+    membership?: { source?: 'lilyco'; linked?: boolean; active?: boolean; username?: string; sub_url?: string; plan?: { id: string; expires_at?: string | null } | null } | null
   }
 }
 
@@ -44,9 +47,9 @@ const syncBridgeError = ref('')
 const needsLink = ref(false)
 let pending: Promise<void> | undefined
 let ready = false
-let lastMeIdentity: { meUsername?: string | null; customNick?: string | null; meNick?: string | null; subject: string } | null = null
+let lastMeIdentity: { meUsername?: string | null; customNick?: string | null; meNick?: string | null; subject: string; avatar: string } | null = null
 
-function refreshProfileName(membershipUsername?: string | null): void {
+function refreshProfileName(membershipUsername?: string | null, avatar?: string | null): void {
   const base = lastMeIdentity
   if (!base) return
   const resolved = resolveWebDisplayName({
@@ -59,7 +62,7 @@ function refreshProfileName(membershipUsername?: string | null): void {
   profile.value = {
     subject: base.subject,
     username: resolved.username,
-    avatar: '',
+    avatar: typeof avatar === 'string' ? avatar : base.avatar,
     isFallback: resolved.isFallback,
   }
 }
@@ -90,7 +93,7 @@ async function readMembership(credentials?: { username: string; password: string
     body: credentials ? JSON.stringify({ link: true, ...credentials }) : undefined,
   })
   const data = await response.json()
-  if (data.linkRequired) {
+  if (data.linkRequired && !credentials) {
     membership.value = null
     needsLink.value = true
     await unbindWebMembershipAndSync(true)
@@ -140,14 +143,35 @@ async function load(): Promise<void> {
       await reloadLibraryFromStorage()
     }
 
+    const avatar = normalizeAvatarUrl(me.avatar)
     lastMeIdentity = {
       subject,
       meUsername: me.lilyco.username ?? null,
       customNick: me.lilyco.customNick ?? null,
       meNick: me.nick ?? null,
+      avatar,
     }
-    refreshProfileName(me.lilyco.username ?? null)
-    await readMembership()
+    refreshProfileName(me.lilyco.username ?? null, avatar)
+    // Paint signed-in profile immediately without blocking on secondary membership/sync calls.
+    loading.value = false
+    const inlineMem = me.lilyco.membership
+    if (inlineMem?.linked && inlineMem.plan && typeof inlineMem.sub_url === 'string') {
+      await applyVerifiedMembership({
+        source: inlineMem.source || 'lilyco',
+        username: inlineMem.username || me.lilyco.username || '',
+        active: Boolean(inlineMem.active),
+        linked: true,
+        plan: inlineMem.plan,
+        sub_url: inlineMem.sub_url,
+      })
+    } else {
+      try {
+        await readMembership()
+      } catch (reason) {
+        error.value = reason instanceof Error && !(reason instanceof TypeError)
+          ? reason.message : '暂时无法读取音乐会员，账号仍已登录。'
+      }
+    }
     ready = true
   } catch (reason) {
     ready = false
@@ -164,6 +188,41 @@ function restore(force = false): Promise<void> {
   if (!force && ready) return Promise.resolve()
   pending = load().finally(() => { pending = undefined })
   return pending
+}
+
+async function uploadAvatar(image: Blob): Promise<string> {
+  const response = await fetch('/api/avatar', {
+    method: 'POST',
+    cache: 'no-store',
+    redirect: 'error',
+    headers: { 'Content-Type': image.type || 'application/octet-stream' },
+    body: image,
+  })
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; avatar?: string; error?: string; needLogin?: boolean }
+  if (!response.ok || !data.ok) {
+    if (data.needLogin) throw new Error('请先登录 Lilyco 账号再上传头像。')
+    throw new Error(data.error || '头像上传失败，请重试。')
+  }
+  const avatar = normalizeAvatarUrl(data.avatar)
+  if (!avatar) throw new Error('头像上传返回格式异常，请重试。')
+  if (profile.value) profile.value = { ...profile.value, avatar }
+  if (lastMeIdentity) lastMeIdentity.avatar = avatar
+  return avatar
+}
+
+async function removeAvatar(): Promise<void> {
+  const response = await fetch('/api/avatar', {
+    method: 'DELETE',
+    cache: 'no-store',
+    redirect: 'error',
+  })
+  const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; needLogin?: boolean }
+  if (!response.ok || !data.ok) {
+    if (data.needLogin) throw new Error('请先登录 Lilyco 账号。')
+    throw new Error(data.error || '移除头像失败，请重试。')
+  }
+  if (profile.value) profile.value = { ...profile.value, avatar: '' }
+  if (lastMeIdentity) lastMeIdentity.avatar = ''
 }
 
 async function logout(): Promise<void> {
@@ -193,5 +252,7 @@ export const webAccount = {
   needsLink,
   restore,
   readMembership,
+  uploadAvatar,
+  removeAvatar,
   logout,
 }

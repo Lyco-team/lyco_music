@@ -1,11 +1,12 @@
 import { secureMediaUrl } from './lib/web-media'
+import { musicWeb, safeImageUrl } from './lib/web-local'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
 import { ensureDesktopPlatform } from './lib/platform'
 import { useMembership, startMembershipAutoRefresh } from './lib/membership'
 import { startLxRepoAutoSync } from './lib/lx-repo-sync'
-import { musicWeb, webAccount } from './lib/web-account'
+import { webAccount } from './lib/web-account'
 import { library } from './lib/sync'
 import { initTheme } from './lib/theme'
 import { initTexture } from './lib/texture'
@@ -24,12 +25,15 @@ if (musicWeb) {
   if (image?.set) Object.defineProperty(HTMLImageElement.prototype, 'src', {
     ...image,
     set(this: HTMLImageElement, value: string) {
-      const broken = /^https?:\/\/p[0-9]+\.music\.126\.net\/[^/]+\/109951173892859076\.jpg(?:[?#]|$)/i.test(value)
-      image.set!.call(this, broken ? './art/cover-default.webp' : secureMediaUrl(String(value)))
+      const raw = String(value)
+      const safe = safeImageUrl(raw, './art/cover-default.webp')
+      const broken = /^https?:\/\/p[0-9]+\.music\.126\.net\/[^/]+\/109951173892859076\.jpg(?:[?#]|$)/i.test(safe)
+      image.set!.call(this, broken ? './art/cover-default.webp' : secureMediaUrl(safe))
     },
   })
 }
-startLxRepoAutoSync()
+// Defer external LX source repo sync so initial page load & account hydration stay fast.
+setTimeout(() => { startLxRepoAutoSync() }, 2500)
 
 /**
  * 启动即恢复会员与音源池。

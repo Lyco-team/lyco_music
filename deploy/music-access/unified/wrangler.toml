@@ -1,0 +1,16 @@
+name = "lyco-music-entitlements"
+main = "account.mjs"
+workers_dev = false
+preview_urls = false
+compatibility_date = "2026-12-01"
+[[d1_databases]]
+binding = "ACCOUNT"
+database_name = "lilyco-account"
+database_id = "aeda43ff-f366-4ea6-9343-34156a1b6a82"
+[[r2_buckets]]
+binding = "ISSUER"
+bucket_name = "moji-wishes"
+
+[[services]]
+binding = "ACCOUNT_WORKER"
+service = "lilyco-account"
