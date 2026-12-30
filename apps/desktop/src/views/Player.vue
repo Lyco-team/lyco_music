@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LilycoTools from "@/components/layout/LilycoTools.vue"
 import { access, membersOnlyFull } from '@/lib/music-access'
 /**
  * 播放器模式（深色）—— 实测规格：
@@ -13,6 +14,7 @@ import { access, membersOnlyFull } from '@/lib/music-access'
  * 歌词由内核的 parseLyric 解析 LRC，再用二分定位当前行。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
+import ArtistLinks from '@/components/ArtistLinks.vue'
 import { useRouter } from 'vue-router'
 import { findLineIndex, getSource, hasSource, parseCommentContent, sourceDisplayName, type MusicComment, type MusicItem, type SourceAttempt, type SourceId } from '@lxmn/core'
 import { viewLyric } from '@/lib/lyric-view'
@@ -32,6 +34,7 @@ import { useSoundEffect } from '@/lib/sound-effect'
 import { useSync } from '@/lib/sync'
 import { useI18n } from '@/lib/i18n'
 import { musicWeb, webAccount } from '@/lib/web-account'
+import { safeImageUrl } from '@/lib/web-local'
 import {
   createCommentClientId,
   deleteSiteComment,
@@ -496,7 +499,7 @@ function fmt(t: number): string {
   return m + ':' + String(s).padStart(2, '0')
 }
 
-const cover = computed(() => state.picUrl)
+const cover = computed(() => safeImageUrl(state.picUrl, ''))
 const title = computed(() => current.value?.name ?? '未在播放')
 const singer = computed(() => current.value?.singer ?? '')
 const album = computed(() => current.value?.albumName ?? '')
@@ -531,43 +534,18 @@ async function toggleDislike(): Promise<void> {
   }
 }
 
-/** 评论只对实现了 getComments 的音源有效（当前是网易云） */
-const commentSource = computed(() => commentTarget.value?.source ?? '')
-
-/**
- * 评论目标。
- *
- * 酷狗/酷我/咪咕都没有可用的评论接口，但「这首歌在网易云上有没有评论」
- * 和「我是从哪个源播的」没有关系 —— 同一首歌，评论是同一批人写的。
- * 所以当前音源没有评论能力时，按「歌名 + 歌手」去网易云找同一首，
- * 借它的评论展示，并在界面上如实标注来源。
- */
-const commentTarget = ref<{ source: SourceId; item: MusicItem; borrowed: boolean } | null>(null)
+const commentProviders = [
+  { id: 'kg', label: '酷狗音乐' }, { id: 'kw', label: '酷我音乐' },
+  { id: 'wy', label: '网易云' }, { id: 'mg', label: '咪咕音乐' },
+  { id: 'au', label: 'Audius' },
+] as const
+type Provider = typeof commentProviders[number]['id']
+const commentChannel = ref<'site' | Provider>(musicWeb ? 'site' : 'wy')
+const providerName = computed(() => commentProviders.find(p => p.id === commentChannel.value)?.label)
+let commentGeneration = 0
+let commentCursor: string | undefined
+const commentTarget = ref<MusicItem | null>(null)
 const commentResolving = ref(false)
-
-async function resolveCommentTarget(): Promise<void> {
-  const item = state.playingItem ?? current.value
-  commentTarget.value = null
-  if (!item) return
-  if (hasSource(item.source) && getSource(item.source).getComments) {
-    commentTarget.value = { source: item.source, item, borrowed: false }
-    return
-  }
-  if (!hasSource('wy')) return
-  const wy = getSource('wy')
-  if (!wy.getComments) return
-  commentResolving.value = true
-  try {
-    // 复用「同一首歌在别处是哪一条」的缓存：歌词补翻译时可能已经查过了
-    const match = await findSameSong(item, 'wy')
-    if (match) commentTarget.value = { source: match.source, item: match, borrowed: true }
-  } catch {
-    // 找不到就当作没有评论，不要用一个英文报错糊在界面上
-  } finally {
-    commentResolving.value = false
-  }
-}
-
 const comments = ref<MusicComment[]>([])
 const commentTotal = ref(0)
 const commentPage = ref(1)
@@ -604,37 +582,58 @@ function openCommentImage(url: string): void {
   else window.open(url, '_blank', 'noopener')
 }
 
+const visibleComments = computed(() => commentChannel.value === 'kg' && commentSort.value === 'hot'
+  ? [...comments.value].sort((a,b) => b.likedCount - a.likedCount) : comments.value)
+
 async function loadComments(reset = false): Promise<void> {
-  const target = commentTarget.value
-  if (!target) return
-  if (commentLoading.value) return
+  if (!reset && commentLoading.value) return
+  const token = ++commentGeneration
+  const channel = commentChannel.value
+  const item = current.value
   if (reset) {
     comments.value = []
+    commentCursor = undefined
     commentPage.value = 1
     commentTotal.value = 0
-    commentMore.value = true
-    commentError.value = ''
+    commentTarget.value = null
+    commentMore.value = false
+    commentLoading.value = commentResolving.value = false
   }
+  commentError.value = ''
+  if (!item || channel === 'site' || activeTab.value !== 'comment') return
   commentLoading.value = true
   try {
-    const res = await getSource(target.source).getComments!(target.item, commentPage.value, 20, commentSort.value)
-    comments.value = commentPage.value === 1 ? res.list : [...comments.value, ...res.list]
-    commentTotal.value = res.total
-    commentMore.value = res.more && res.list.length > 0
-    if (res.list.length) commentPage.value += 1
-  } catch (e) {
-    commentError.value = e instanceof Error ? e.message : String(e)
+    if (!commentTarget.value) {
+      const playing = state.playingItem
+      const direct = item.source === channel ? item : playing?.source === channel ? playing : null
+      commentResolving.value = !direct
+      const match = direct ?? await findSameSong(item, channel, true)
+      if (token !== commentGeneration) return
+      commentResolving.value = false
+      if (!match) return
+      commentTarget.value = match
+    }
+    const result = await getSource(channel).getComments!(commentTarget.value, commentPage.value, 20, commentSort.value, commentCursor)
+    if (token !== commentGeneration) return
+    const unique = new Map(comments.value.map(c => [c.id, c]))
+    for (const c of result.list) if (!unique.has(c.id)) unique.set(c.id, c)
+    commentMore.value = result.more && unique.size > comments.value.length
+    comments.value = [...unique.values()]
+    commentTotal.value = result.total
+    commentCursor = result.cursor
+    commentPage.value++
+  } catch {
+    if (token === commentGeneration) commentError.value = providerName.value + '评论暂时无法加载'
   } finally {
-    commentLoading.value = false
+    if (token === commentGeneration) commentLoading.value = commentResolving.value = false
   }
 }
 
-/** 评论频道：站内评论（跨设备同步） / 网易云评论 */
-const commentChannel = ref<'site' | 'wy'>(musicWeb ? 'site' : 'wy')
 const siteTrackKey = computed(() => siteCommentKey(current.value))
 const siteComments = ref<SiteCommentItem[]>([])
 const siteCommentTotal = ref(0)
 const siteCommentLatestId = ref(0)
+let siteGeneration = 0
 const siteCommentLoading = ref(false)
 const siteCommentError = ref('')
 const siteDraft = ref('')
@@ -643,6 +642,7 @@ let siteDraftClientId = createCommentClientId()
 let siteSyncTimer: ReturnType<typeof setInterval> | null = null
 
 async function loadSiteComments(opts: { incremental?: boolean } = {}): Promise<void> {
+  const generation = siteGeneration
   const key = siteTrackKey.value
   if (!key) {
     siteComments.value = []
@@ -657,17 +657,17 @@ async function loadSiteComments(opts: { incremental?: boolean } = {}): Promise<v
   try {
     const after = opts.incremental ? siteCommentLatestId.value : 0
     const res = await fetchSiteComments(key, { after })
-    if (siteTrackKey.value !== key) return
+    if (generation !== siteGeneration || siteTrackKey.value !== key) return
     siteComments.value = after > 0
       ? mergeUniqueSiteComments(siteComments.value, res.list)
       : mergeUniqueSiteComments([], res.list)
     siteCommentTotal.value = res.total
     siteCommentLatestId.value = Math.max(siteCommentLatestId.value, res.latestId)
   } catch (e) {
-    if (siteTrackKey.value !== key) return
+    if (generation !== siteGeneration || siteTrackKey.value !== key) return
     siteCommentError.value = e instanceof Error ? e.message : String(e)
   } finally {
-    siteCommentLoading.value = false
+    if (generation === siteGeneration) siteCommentLoading.value = false
   }
 }
 
@@ -679,6 +679,7 @@ async function submitSiteComment(): Promise<void> {
   siteCommentError.value = ''
   try {
     const res = await postSiteComment({ item, body: text, clientId: siteDraftClientId })
+    if (siteTrackKey.value !== siteCommentKey(item)) return
     if (!res.ok) {
       siteCommentError.value = res.error
       if (res.needLogin) toast('请先登录 Lyco 账号后再发表评论')
@@ -700,6 +701,7 @@ async function removeSiteComment(id: number): Promise<void> {
   const key = siteTrackKey.value
   if (!key) return
   const res = await deleteSiteComment(key, id)
+  if (siteTrackKey.value !== key) return
   if (!res.ok) {
     toast(res.error || '删除失败')
     return
@@ -737,7 +739,10 @@ onBeforeUnmount(() => {
 
 watch(
   [siteTrackKey, activeTab, commentChannel],
-  async ([key, tab, ch]) => {
+  async ([key, tab, ch], _, onCleanup) => {
+    const generation = ++siteGeneration
+    siteCommentLoading.value = false
+    onCleanup(() => { siteGeneration++; stopSiteSyncTimer() })
     stopSiteSyncTimer()
     if (tab !== 'comment' || ch !== 'site') return
     siteDraftClientId = createCommentClientId()
@@ -746,6 +751,7 @@ watch(
     siteCommentLatestId.value = 0
     if (!key) return
     await loadSiteComments()
+    if (generation !== siteGeneration) return
     siteSyncTimer = setInterval(() => {
       if (document.visibilityState === 'visible') void loadSiteComments({ incremental: true })
     }, 15000)
@@ -754,11 +760,11 @@ watch(
 )
 
 /** 切歌或切到评论页签时按需加载（不要在歌词页也去请求评论） */
-watch([() => (current.value ? current.value.source + '-' + String(current.value.songmid) : ''), activeTab, commentChannel], async ([, tab, ch]) => {
-  if (tab !== 'comment' || ch !== 'wy') return
-  await resolveCommentTarget()
-  await loadComments(true)
+watch([siteTrackKey, () => current.value?.songmid, activeTab, commentChannel], () => {
+  commentSort.value = commentChannel.value === 'kg' ? 'new' : 'hot'
+  void loadComments(true)
 }, { immediate: true })
+watch(siteTrackKey, () => { siteCommentTotal.value = 0; siteDraft.value = "" })
 
 function fmtLikes(n: number): string {
   if (n >= 10000) return (n / 10000).toFixed(1) + '万'
@@ -1163,6 +1169,7 @@ function playFromQueue(i: number): void {
         </svg>
       </button>
 
+      <LilycoTools />
       <!-- 右上：当前为播放器模式（只作状态标识），加全屏与窗口控制 -->
       <div class="flex items-center gap-0.5 text-ncmd-muted">
         <span class="mr-1.5 flex items-center gap-1.5 text-[14px]">
@@ -1179,7 +1186,7 @@ function playFromQueue(i: number): void {
     </div>
 
     <!-- 主体：左黑胶 / 右信息歌词 -->
-    <div class="track-body flex h-full pt-[72px] pb-[102px]">
+    <main tabindex="-1" class="track-body flex h-full pt-[72px] pb-[102px]">
       <!-- ============ 左侧黑胶区 (x=0~930) ============ -->
       <div class="relative flex w-[820px] shrink-0 items-center justify-center">
         <!-- 黑胶：外径 574px，中心略偏右下 -->
@@ -1302,11 +1309,11 @@ function playFromQueue(i: number): void {
         </div>
 
         <!-- 副标题：18px，距歌名 15px -->
-        <p class="mt-[8px] truncate text-[18px] leading-[26px] text-ncmd-muted">{{ singer || '—' }}</p>
+        <p class="mt-[8px] truncate text-[18px] leading-[26px] text-ncmd-muted"><ArtistLinks :singer="singer" fallback="—" /></p>
 
         <!-- 元信息：距副标题 11px -->
         <p class="mt-[6px] truncate text-[17px] leading-[24px] text-ncmd-muted">
-          专辑：{{ album || '未知' }}&nbsp;&nbsp;歌手：{{ singer || '未知' }}&nbsp;&nbsp;实际来源：{{ actualSourceDisplay }}<template v-if="state.sourceSwitched && originSourceDisplay && originSourceDisplay !== actualSourceDisplay">（原 {{ originSourceDisplay }}）</template>
+          专辑：{{ album || '未知' }}&nbsp;&nbsp;歌手：<ArtistLinks :singer="singer" />&nbsp;&nbsp;实际来源：{{ actualSourceDisplay }}<template v-if="state.sourceSwitched && originSourceDisplay && originSourceDisplay !== actualSourceDisplay">（原 {{ originSourceDisplay }}）</template>
         </p>
         <p v-if="state.isPreview" class="mt-1 truncate text-[13px] leading-[18px] text-amber-300/90">
           {{ state.previewNote || '当前仅播放平台试听片段，完整版需对应平台会员或授权' }}
@@ -1475,22 +1482,21 @@ function playFromQueue(i: number): void {
           </TabsContent>
 
           <TabsContent value="comment" class="mt-[16px] flex min-h-0 max-w-[680px] flex-1 flex-col pb-4">
-            <!-- 评论频道切换：站内跨设备同步评论 / 网易云公开评论 -->
+            <!-- 评论来源 -->
             <div class="mb-3 flex flex-wrap items-center gap-2 text-[13px] text-ncmd-muted">
               <button
                 type="button"
                 class="min-h-[34px] rounded-full px-3 py-1 text-[12px] transition-colors"
                 :class="commentChannel === 'site' ? 'bg-white/15 text-ncmd-fg' : 'hover:bg-white/10 text-ncmd-muted'"
-                data-comment-channel="site"
+                :aria-pressed="commentChannel === 'site'" data-comment-channel="site"
                 @click="commentChannel = 'site'"
               >站内评论<span v-if="siteCommentTotal" class="ml-1 opacity-75">{{ siteCommentTotal }}</span></button>
-              <button
-                type="button"
-                class="min-h-[34px] rounded-full px-3 py-1 text-[12px] transition-colors"
-                :class="commentChannel === 'wy' ? 'bg-white/15 text-ncmd-fg' : 'hover:bg-white/10 text-ncmd-muted'"
-                data-comment-channel="wy"
-                @click="commentChannel = 'wy'"
-              >网易云评论<span v-if="commentTotal" class="ml-1 opacity-75">{{ fmtLikes(commentTotal) }}</span></button>
+              <button v-for="provider in commentProviders" :key="provider.id"
+                type="button" class="min-h-[34px] rounded-full px-3 py-1 text-[12px] transition-colors"
+                :class="commentChannel === provider.id ? 'bg-white/15 text-ncmd-fg' : 'hover:bg-white/10 text-ncmd-muted'"
+                :aria-pressed="commentChannel === provider.id" :data-comment-channel="provider.id"
+                @click="commentChannel = provider.id"
+              >{{ provider.label }}评论<span v-if="commentChannel === provider.id && commentTotal" class="ml-1 opacity-75">{{ fmtLikes(commentTotal) }}</span></button>
 
               <template v-if="commentChannel === 'site'">
                 <span v-if="siteTrackKey" class="ml-auto truncate text-[11px] text-ncmd-dim" :title="'稳定曲目 ID（防同名串歌）：' + siteTrackKey">
@@ -1570,9 +1576,9 @@ function playFromQueue(i: number): void {
               </div>
             </template>
 
-            <!-- 网易云公开评论（保留原有能力） -->
+            <!-- 平台公开评论 -->
             <template v-else>
-            <div class="mb-2 flex items-baseline gap-2 text-[13px] text-ncmd-muted">
+            <div class="mb-2 flex flex-wrap items-baseline gap-2 text-[13px] text-ncmd-muted">
               <div class="mr-2 flex items-center gap-1">
                 <button
                   v-for="s in [{ id: 'hot' as const, label: '热门' }, { id: 'new' as const, label: '最新' }]"
@@ -1580,22 +1586,23 @@ function playFromQueue(i: number): void {
                   type="button"
                   class="rounded-full px-2.5 py-[2px] text-[12px] transition-colors"
                   :class="commentSort === s.id ? 'bg-white/15 text-ncmd-fg' : 'hover:bg-white/10 text-ncmd-muted'"
-                  @click="commentSort = s.id; void loadComments(true)"
-                >{{ s.label }}</button>
+                  :aria-pressed="commentSort === s.id"
+                  @click="commentSort = s.id; if (commentChannel !== 'kg') void loadComments(true)"
+                >{{ commentChannel === 'kg' && s.id === 'hot' ? '按赞排序（已加载）' : s.label }}</button>
               </div>
-              <span v-if="commentTotal" class="text-ncmd-muted">{{ fmtLikes(commentTotal) }}</span>
-              <span v-if="commentResolving" class="text-ncmd-muted">{{ t('pl.resolvingComments', '正在找这首歌的评论…') }}</span>
-              <span v-else-if="!commentSource" class="text-ncmd-muted">{{ t('pl.noComments', '这首歌暂时没有可用的评论') }}</span>
-              <span v-else-if="commentTarget?.borrowed" class="text-ncmd-muted">{{ t('pl.borrowed', '来自网易云同名歌曲') }}</span>
+              <span v-if="commentTarget && current?.source !== commentChannel" class="truncate text-ncmd-muted">
+                {{ providerName }}匹配 · {{ commentTarget.singer }} · {{ commentTarget.name }}
+              </span>
             </div>
             <div class="min-h-0 flex-1 overflow-y-auto pr-3">
-              <p v-if="commentLoading && !comments.length" class="text-[15px] text-ncmd-muted">{{ t('pl.commentsLoading', '加载评论中…') }}</p>
-              <p v-else-if="commentError" class="text-[15px] text-ncmd-accent">{{ commentError }}</p>
-              <p v-else-if="!comments.length" class="text-[15px] text-ncmd-muted">
-                {{ commentResolving ? '正在找这首歌的评论…' : '还没有评论' }}
-              </p>
+              <div role="status" class="text-[14px] text-ncmd-muted">
+                <p v-if="commentLoading && !comments.length">{{ commentResolving ? '正在匹配歌曲…' : '加载评论中…' }}</p>
+                <p v-else-if="commentError">{{ commentError }} <button class="underline" @click="loadComments()">重试</button></p>
+                <p v-else-if="!commentTarget">未在{{ providerName }}匹配到这首歌。<button class="underline" @click="loadComments(true)">重新匹配</button></p>
+                <p v-else-if="!comments.length">{{ providerName }}{{ commentSort === 'hot' && commentChannel !== 'kg' ? '暂无热门评论，可切换到最新' : '暂无评论' }}</p>
+              </div>
 
-              <article v-for="(c, ci) in comments" :key="c.id + '-' + ci" class="mb-4 flex gap-3">
+              <article v-for="(c, ci) in visibleComments" :key="c.id + '-' + ci" class="mb-4 flex gap-3">
                 <img
                   v-if="c.avatar"
                   :src="c.avatar"
@@ -1637,7 +1644,7 @@ function playFromQueue(i: number): void {
               </article>
 
               <button
-                v-if="commentMore && comments.length"
+                v-if="commentMore && comments.length && !commentError"
                 type="button"
                 class="mb-6 w-full rounded-lg border border-ncmd-elevated py-2 text-[13px] text-ncmd-fg/70 transition-colors hover:bg-white/5 disabled:opacity-50"
                 :disabled="commentLoading"
@@ -1651,7 +1658,7 @@ function playFromQueue(i: number): void {
 
           <TabsContent value="wiki" class="mt-[24px] text-[18px] leading-[30px] text-ncmd-dim">
             <p>专辑：{{ album || '未知' }}</p>
-            <p class="mt-2">歌手：{{ singer || '未知' }}</p>
+            <p class="mt-2">歌手：<ArtistLinks :singer="singer" /></p>
             <p class="mt-2">来源：{{ current?.source?.toUpperCase() ?? '—' }} · 音质 {{ qualityLabel }}</p>
           </TabsContent>
           <TabsContent value="similar" class="mt-[24px] text-[18px] leading-[30px] text-ncmd-dim">
@@ -1670,7 +1677,7 @@ function playFromQueue(i: number): void {
           </TabsContent>
         </Tabs>
       </div>
-    </div>
+    </main>
 
     <!-- ============ 底部播放条：高 102px ============ -->
     <div class="track-footer absolute inset-x-0 bottom-0 h-[102px] bg-ncmd-bottombar">
@@ -1696,7 +1703,7 @@ function playFromQueue(i: number): void {
           <span v-if="state.isPreview" class="shrink-0 rounded-[3px] border border-amber-400/60 bg-amber-400/15 px-1 text-[10px] leading-4 text-amber-300">试听</span>
         </div>
         <div class="mt-[7px] truncate text-[17px] text-ncmd-muted">
-          {{ singer }}<template v-if="state.duration"> · {{ fmt(state.currentTime) }} / {{ fmt(state.duration) }}</template>
+          <ArtistLinks :singer="singer" /><template v-if="state.duration"> · {{ fmt(state.currentTime) }} / {{ fmt(state.duration) }}</template>
         </div>
       </div>
 
@@ -2008,7 +2015,7 @@ function playFromQueue(i: number): void {
       class="absolute bottom-[112px] right-[28px] z-50 w-[380px] rounded-2xl border border-ncmd-elevated bg-ncmd-surface px-5 py-4 shadow-[0_12px_32px_rgba(0,0,0,.55)]"
     >
       <div class="mb-2 flex items-center justify-between">
-        <span class="truncate text-[13px] text-ncmd-muted">{{ title }} · {{ singer }}</span>
+        <span class="truncate text-[13px] text-ncmd-muted">{{ title }} · <ArtistLinks :singer="singer" /></span>
         <button type="button" class="text-[13px] text-ncmd-muted hover:text-ncmd-fg" @click="toggleLyric">收起</button>
       </div>
       <p v-if="!lyrics.length" class="py-6 text-center text-[15px] text-ncmd-dim">暂无歌词</p>

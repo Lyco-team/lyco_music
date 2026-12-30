@@ -90,6 +90,7 @@ export function installHotkeys(): void {
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.defaultPrevented) return
+    if (e.code === 'KeyK' && e.ctrlKey && !e.shiftKey && !e.altKey && prefs.shortcuts.search === 'Ctrl+KeyK' && document.querySelector('.music-tools .lc-trigger')) return
     if (isTyping(e.target)) return
     // 正在录键位时不要执行任何动作（设置页会置这个标记）
     if (document.documentElement.dataset.recordingHotkey === '1') return

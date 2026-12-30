@@ -24,6 +24,7 @@ import { useSoundEffect } from '@/lib/sound-effect'
 import { prefs } from '@/lib/prefs'
 import { rememberReturnPath } from '@/lib/player-return'
 import { toast } from '@/lib/toast'
+import { safeImageUrl } from '@/lib/web-local'
 
 const router = useRouter()
 const route = useRoute()
@@ -42,7 +43,7 @@ const playingItem = computed(() => player.state.playingItem ?? player.current.va
 const playing = computed(() => player.state.playing)
 
 /** 封面：优先用实际在播曲目的图；没有就退回内置占位图，避免出现破图 */
-const cover = computed(() => player.state.picUrl || './art/cover-default.webp')
+const cover = computed(() => safeImageUrl(player.state.picUrl, './art/cover-default.webp'))
 
 function openPlayer(): void {
   // 记下从哪进的播放器模式：收起时原路返回，不再掉回首页丢掉搜索结果
@@ -81,6 +82,9 @@ async function toggleLyric(): Promise<void> {
     await nativeLyric.close()
     lyricWindowOpen.value = false
     return
+  }
+  if (player.current.value && !player.state.lyric) {
+    void player.requestLyrics(player.current.value)
   }
   await nativeLyric.open({
     name: player.current.value?.name ?? '',
@@ -126,12 +130,38 @@ const seekBar = ref<HTMLElement | null>(null)
 const seeking = ref(false)
 const hoverRatio = ref<number | null>(null)
 
-function ratioAt(e: MouseEvent): number {
+function ratioAtX(clientX: number): number {
   const el = seekBar.value
   if (!el) return 0
   const r = el.getBoundingClientRect()
   if (!r.width) return 0
-  return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))
+  return Math.min(1, Math.max(0, (clientX - r.left) / r.width))
+}
+
+function ratioAt(e: MouseEvent): number {
+  return ratioAtX(e.clientX)
+}
+
+function onSeekTouchStart(e: TouchEvent): void {
+  const touch = e.touches[0]
+  if (!player.state.duration || !touch) return
+  seeking.value = true
+  const ratio = ratioAtX(touch.clientX)
+  hoverRatio.value = ratio
+  seekToRatio(ratio)
+}
+
+function onSeekTouchMove(e: TouchEvent): void {
+  const touch = e.touches[0]
+  if (!seeking.value || !touch) return
+  const ratio = ratioAtX(touch.clientX)
+  hoverRatio.value = ratio
+  seekToRatio(ratio)
+}
+
+function onSeekTouchEnd(): void {
+  seeking.value = false
+  hoverRatio.value = null
 }
 
 function seekToRatio(ratio: number): void {
@@ -503,6 +533,10 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
       @mousedown.prevent="onSeekDown"
       @mousemove="onSeekMove"
       @mouseleave="hoverRatio = null"
+      @touchstart.passive="onSeekTouchStart"
+      @touchmove.prevent="onSeekTouchMove"
+      @touchend="onSeekTouchEnd"
+      @touchcancel="onSeekTouchEnd"
     >
       <div class="absolute inset-x-0 top-0 bg-ncm-divider transition-[height] duration-150" :class="barClass">
         <div class="h-full bg-ncm-progress" :style="{ width: progress + '%' }" />
@@ -612,6 +646,15 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
       <IconButton :label="tr('播放列表')" size="xl" :class="openPanel === 'queue' ? 'text-ncm-accent' : ''" @click="togglePanel('queue')">
         <template #default="{ size, stroke }"><ListMusic :size="size" :stroke-width="stroke" aria-hidden="true" /></template>
       </IconButton>
+
+      <button
+        type="button"
+        class="mobile-lyric-btn hidden size-[36px] shrink-0 items-center justify-center rounded-full text-[13px] font-medium transition-colors"
+        :class="lyricActive ? 'bg-ncm-accent/15 text-ncm-accent' : 'text-ncm-muted hover:text-ncm-fg'"
+        :aria-label="tr('歌词')"
+        :aria-pressed="lyricActive"
+        @click="toggleLyric"
+      >{{ tr('词') }}</button>
     </div>
 
     <!-- 右侧工具区：从 x≈1642 起 -->
@@ -928,7 +971,7 @@ const dotAlways = computed(() => prefs.progressStyle === 'dot')
     <!-- 浏览器回退：没有独立窗口时用浮层 -->
     <div
       v-if="showLyric && !nativeLyric"
-      class="absolute bottom-[112px] right-[28px] w-[430px] rounded-2xl border border-ncm-divider bg-white/95 px-5 py-4 shadow-[0_12px_32px_rgba(0,0,0,.14)] backdrop-blur"
+      class="absolute bottom-[78px] left-3 right-3 z-40 rounded-2xl border border-ncm-divider bg-white/95 px-4 py-3 shadow-[0_12px_32px_rgba(0,0,0,.14)] backdrop-blur sm:bottom-[112px] sm:left-auto sm:right-[28px] sm:w-[430px] sm:px-5 sm:py-4"
     >
       <div class="mb-2 flex items-center justify-between">
         <span class="truncate text-[13px] text-ncm-faint">{{ track ? track.name + ' · ' + track.singer : tr('未在播放') }}</span>

@@ -1,3 +1,4 @@
+import { miguComments } from '../comments'
 /**
  * 咪咕（mg）音源。
  *
@@ -304,6 +305,7 @@ async function getPic(songInfo: MusicItem): Promise<PicInfo> {
 }
 
 export const mgSource: MusicSource = {
+  getComments: miguComments,
   id: 'mg',
   name: '咪咕音乐',
   getMusicUrl,

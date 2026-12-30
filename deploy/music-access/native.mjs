@@ -10,7 +10,7 @@ export async function nativeExchange(request, env, findReference, exchange = fet
   if (!opaque.test(data?.code) || !opaque.test(data?.code_verifier)) return reply({}, 400)
   try {
     const res = await exchange('https://moji.lilyco42.top/api/lilyco/token', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(6000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(6000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({client_id:'music_native', code:data.code, code_verifier:data.code_verifier}),
     })

@@ -10,7 +10,8 @@
  * 全部是幂等的：装一次就够，重复调用直接返回。
  */
 import { watch } from 'vue'
-import { restoreQueue, usePlayer } from './player'
+import { musicWeb, webAccount } from './web-account'
+import { restoreQueue, restoreTabPlayback, usePlayer } from './player'
 import { prefs, WINDOW_PRESETS } from './prefs'
 import { library, useSync } from './sync'
 import { useUpdater } from './update'
@@ -159,18 +160,18 @@ export function installShellIntegration(): void {
 
   /* ---------------- 启动自动播放（2.12） ---------------- */
 
-  /**
-   * 只在用户开了这个开关时才恢复队列。
-   *
-   * 关着的时候不恢复：一个「没点过播放却自己出声」的应用比什么都吓人。
-   * 但队列本身仍然在 play() 之后被持久化，下次手动点播放还是接得上。
-   */
   // 静默检查更新（6.9）：不弹窗、不自动下载，只在有新版本时提示一下
   useUpdater().maybeAutoCheck()
   // 升级后第一次启动：把本版改动摆出来（6.10）
   void useUpdater().maybeShowChangelog()
 
-  if (prefs.autoPlayOnStart && restoreQueue()) {
+  if (musicWeb) {
+    void webAccount.restore().then(() => {
+      const subject = webAccount.profile.value?.subject
+      if (!subject || restoreTabPlayback(subject) || player.current.value) return
+      if (prefs.autoPlayOnStart && restoreQueue() && player.current.value) void player.play(player.current.value)
+    })
+  } else if (prefs.autoPlayOnStart && restoreQueue()) {
     const item = player.state.queue[player.state.index]
     if (item) void player.play(item)
   }

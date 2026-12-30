@@ -148,7 +148,7 @@ export async function syncMembershipFromSubUrl(
     return { bound: false, licenseKey: key, product: '' }
   }
 
-  if (current === key) {
+  if (current === key && !key.startsWith('lc_')) {
     writeAuto(key)
     await reloadMembershipStatus().catch(() => undefined)
     await enableSyncForMembership(key).catch(() => undefined)

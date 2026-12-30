@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { secureMediaUrl } from '@/lib/web-media'
+import { isLocalOnlyMediaUrl, musicWeb } from '@/lib/web-local'
 
 /**
  * <audio> 宿主 —— 内核不认识 DOM，播放元素只能放在组件里。
@@ -14,7 +15,7 @@ import { secureMediaUrl } from '@/lib/web-media'
  *      否则界面会永远卡在加载态，用户只能自己去切歌。
  */
 import { nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { setPlaybackHandler, setSeekHandler, setStopHandler, takePendingResume, usePlayer } from '@/lib/player'
+import { saveTabPlayback, setPlaybackHandler, setSeekHandler, setStopHandler, takePendingResume, usePlayer } from '@/lib/player'
 import { bindAudioElement, useEqualizer } from '@/lib/equalizer'
 import {
   detachAudioGraph,
@@ -139,7 +140,9 @@ onMounted(() => {
 onMounted(() => {
   // 把「播放这个地址」的能力注入内核侧的状态机
   setPlaybackHandler(async (rawUrl: string) => {
-    const url = location.origin === 'https://music.lilyco42.top' ? secureMediaUrl(rawUrl) : rawUrl
+    const raw = String(rawUrl ?? '')
+    if (musicWeb && isLocalOnlyMediaUrl(raw)) throw new Error('本地歌曲仅支持在桌面端播放')
+    const url = musicWeb ? secureMediaUrl(raw) : raw
     markAudioGestureUnlocked()
     const a = await ensurePlayableAudio(url)
     // 重试时拿到的地址可能和上一次完全相同，而给 src 赋同一个值不会触发重新加载，
@@ -204,7 +207,16 @@ onMounted(() => {
   })
 })
 
+function checkpoint() { saveTabPlayback(el.value) }
+function onVisibility() { if (document.hidden) checkpoint() }
+onMounted(() => {
+  if (!musicWeb) return
+  window.addEventListener('pagehide', checkpoint)
+  document.addEventListener('visibilitychange', onVisibility)
+})
 onBeforeUnmount(() => {
+  window.removeEventListener('pagehide', checkpoint)
+  document.removeEventListener('visibilitychange', onVisibility)
   clearWatchdog()
   setPlaybackHandler(null)
   setSeekHandler(null)
@@ -261,6 +273,7 @@ function onMeta(): void {
    * 有的当成「起播位置」、有的直接忽略。消费一次就清空，切歌重试时
    * 不会反复往回跳。
    */
+  if (!a.readyState || !Number.isFinite(a.duration) || a.duration <= 0) return
   const resume = takePendingResume()
   if (resume && Number.isFinite(a.duration) && resume < a.duration - 1) {
     try { a.currentTime = resume } catch { /* 极少数格式不支持 seek */ }

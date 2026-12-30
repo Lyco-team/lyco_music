@@ -2,8 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import MusicAllowance from '@/components/MusicAllowance.vue'
 import { useRoute } from 'vue-router'
-import { ArrowRight, Cloud, Crown, LogOut, RefreshCw, UserRound } from 'lucide-vue-next'
+import { ArrowRight, Camera, Cloud, Crown, LogOut, RefreshCw, Trash2, UserRound } from 'lucide-vue-next'
 import { webAccount } from '@/lib/web-account'
+import { resizeAvatarImage } from '@/lib/avatar-image'
 import { useMembership } from '@/lib/membership'
 import { useSync } from '@/lib/sync'
 
@@ -27,8 +28,53 @@ const username = ref('')
 const password = ref('')
 const message = ref('')
 const busy = ref(false)
+const avatarInput = ref<HTMLInputElement | null>(null)
+const avatarBusy = ref(false)
+const avatarNotice = ref('')
+const avatarError = ref('')
 
 onMounted(() => void restore())
+
+function pickAvatar() {
+  if (avatarBusy.value || busy.value) return
+  avatarError.value = ''
+  avatarNotice.value = ''
+  avatarInput.value?.click()
+}
+
+async function onAvatarFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || avatarBusy.value) return
+  avatarBusy.value = true
+  avatarError.value = ''
+  avatarNotice.value = ''
+  try {
+    const image = await resizeAvatarImage(file)
+    await webAccount.uploadAvatar(image)
+    avatarNotice.value = '头像已更新。'
+  } catch (reason) {
+    avatarError.value = reason instanceof Error && reason.message ? reason.message : '头像上传失败，请重试。'
+  } finally {
+    avatarBusy.value = false
+  }
+}
+
+async function removeAvatar() {
+  if (avatarBusy.value || busy.value) return
+  avatarBusy.value = true
+  avatarError.value = ''
+  avatarNotice.value = ''
+  try {
+    await webAccount.removeAvatar()
+    avatarNotice.value = '已移除头像。'
+  } catch (reason) {
+    avatarError.value = reason instanceof Error && reason.message ? reason.message : '移除头像失败，请重试。'
+  } finally {
+    avatarBusy.value = false
+  }
+}
 
 const syncStatusText = computed(() => {
   if (!syncConfigured.value) return '未开通'
@@ -57,12 +103,23 @@ async function perform(action: () => Promise<void>) {
   }
 }
 
+const showLegacy = ref(false)
+async function checkLegacy() {
+  showLegacy.value = false
+  password.value = ''
+  await perform(async () => {
+    const res = await fetch('/api/membership/legacy-status', {cache:'no-store'})
+    const result = await res.json()
+    if (!res.ok || !result.ok) throw new Error(result.error || '暂时无法验证旧会员。')
+    showLegacy.value = true
+  })
+}
 function link() {
   void perform(async () => {
     const credentials = { username: username.value.trim(), password: password.value }
     password.value = ''
     await webAccount.readMembership(credentials)
-    message.value = '音乐会员已关联，会员权益与云同步已自动接通。'
+    message.value = vip.value ? '音乐会员已关联。' : '已关联，当前会员已过期。'
   })
 }
 
@@ -102,8 +159,15 @@ function copySubscription() {
       <p v-if="loading" role="status">正在检查登录状态…</p>
       <template v-else>
         <div class="flex items-center gap-4">
-          <div class="grid size-12 shrink-0 place-items-center rounded-full bg-ncm-accent/10 text-ncm-accent">
-            <UserRound :size="25" />
+          <div class="grid size-16 shrink-0 place-items-center overflow-hidden rounded-full bg-ncm-accent/10 text-ncm-accent">
+            <img
+              v-if="profile?.avatar"
+              :src="profile?.avatar || ''"
+              alt="头像"
+              class="size-full object-cover"
+              referrerpolicy="no-referrer"
+            />
+            <UserRound v-else :size="30" />
           </div>
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
@@ -113,8 +177,33 @@ function copySubscription() {
               </span>
             </div>
             <p class="mt-1 text-sm text-ncm-muted">
-              {{ profile ? (membership?.linked ? '已登录 Lilyco 音乐并验证会员身份' : '已登录 Lilyco 音乐') : '使用同一账号访问音乐、漫画和作品库。' }}
+              {{ profile ? '已通过 Lilyco 统一账号登录' : '使用同一账号访问音乐、漫画和作品库。' }}
             </p>
+            <div v-if="profile" class="mt-3 flex flex-wrap items-center gap-2">
+              <input
+                ref="avatarInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="sr-only"
+                @change="onAvatarFileChange"
+              />
+              <button
+                type="button"
+                class="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-ncm-divider px-3.5 text-xs font-medium text-ncm-fg hover:bg-black/5 disabled:opacity-55"
+                :disabled="avatarBusy || busy"
+                @click="pickAvatar"
+              ><RefreshCw v-if="avatarBusy" :size="14" class="animate-spin" /><Camera v-else :size="14" />{{ profile?.avatar ? '更换头像' : '上传头像' }}</button>
+              <button
+                v-if="profile?.avatar"
+                type="button"
+                class="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-ncm-divider px-3.5 text-xs font-medium text-ncm-muted hover:bg-black/5 disabled:opacity-55"
+                :disabled="avatarBusy || busy"
+                @click="removeAvatar"
+              ><Trash2 :size="14" />移除头像</button>
+              <span class="text-xs text-ncm-faint">支持 PNG / JPEG / WebP，自动裁剪为 256×256</span>
+            </div>
+            <p v-if="avatarError" role="alert" class="mt-2 text-xs text-ncm-accent">{{ avatarError }}</p>
+            <p v-else-if="avatarNotice" role="status" class="mt-2 text-xs text-ncm-muted">{{ avatarNotice }}</p>
           </div>
         </div>
         <p v-if="route.query.account_error && !profile" class="mt-4 text-sm" role="alert">登录未完成，请重新登录。</p>
@@ -135,17 +224,19 @@ function copySubscription() {
               <p v-if="membership.active" class="mt-1 text-xs text-ncm-muted">
                 {{ coreMembership.isActive.value ? '音源订阅已自动接通，无需手动粘贴链接。' : (syncBridgeError || '正在同步会员音源订阅…') }}
               </p>
-              <button v-if="membership.active" class="primary mt-4" :disabled="busy" @click="copySubscription">复制订阅链接</button>
+              <p v-if="membership.source === 'lilyco'" class="mt-2 text-xs text-ncm-muted">主站已自动识别音乐权益，无需再次登录。</p>
+              <button v-else-if="membership.active" class="primary mt-4" :disabled="busy" @click="copySubscription">复制订阅链接</button>
             </div>
-            <details v-else-if="needsLink" class="mt-3 text-sm">
-              <summary class="cursor-pointer py-3 text-ncm-accent">关联以前购买的音乐会员</summary>
-              <form class="grid gap-3" @submit.prevent="link">
+            <div v-else-if="needsLink" class="mt-3 text-sm">
+              <p>当前 Lilyco 账号暂无音乐会员，可使用每日免费额度。</p>
+              <button type="button" :disabled="busy" class="py-3 text-ncm-accent" @click="checkLegacy">找回旧版音乐会员</button>
+              <form v-if="showLegacy" class="grid gap-3" @submit.prevent="link">
               <p class="text-ncm-muted">已有音乐会员？验证原会员账号后，会员权益将关联到当前 Lilyco 账号。</p>
               <label>原会员账号<input v-model="username" autocomplete="username" required maxlength="128"></label>
               <label>原会员密码<input v-model="password" type="password" autocomplete="current-password" required maxlength="256"></label>
               <button class="primary" :disabled="busy || !username.trim() || !password">验证并关联会员</button>
               </form>
-            </details>
+            </div>
           </div>
 
           <div class="mt-6 border-t border-ncm-divider pt-5">
@@ -161,7 +252,8 @@ function copySubscription() {
               <p v-if="syncConfigured" class="mt-1 text-xs">
                 令牌 {{ tokenMask || '—' }} · 最近同步 {{ fmtTime(lastSyncedAt) }}
               </p>
-              <p v-else class="mt-1 text-xs">关联有效音乐会员后将自动开启跨端歌单与收藏同步。</p>
+              <p v-else class="mt-1 text-xs">有效音乐会员可自动同步网页版歌单与收藏。</p>
+              <p v-if="membership?.source === 'lilyco' && syncConfigured" class="mt-1 text-xs">网页端使用 Lilyco 云同步，旧服务的云端歌单尚未迁入。</p>
               <p v-if="autoError" class="mt-1 text-xs text-ncm-accent">{{ autoError }}</p>
               <div class="mt-3 flex flex-wrap items-center gap-3">
                 <button

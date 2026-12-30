@@ -27,6 +27,7 @@ import {
 import { usePlayer } from '@/lib/player'
 import { library } from '@/lib/sync'
 import { toast } from '@/lib/toast'
+import { safeImageUrl } from '@/lib/web-local'
 import PlaylistSearchPanel from '@/components/PlaylistSearchPanel.vue'
 
 const player = usePlayer()
@@ -182,8 +183,8 @@ const tabs = computed(() => ([
           <span class="w-6 shrink-0 text-center text-[14px] text-ncm-fainter">{{ i + 1 }}</span>
           <div class="relative size-[40px] shrink-0 overflow-hidden rounded-[5px] bg-ncm-fainter/30">
             <img
-              v-if="item.picUrl"
-              :src="String(item.picUrl)"
+              v-if="safeImageUrl(item.picUrl, '')"
+              :src="safeImageUrl(item.picUrl, '')"
               alt=""
               class="size-full object-cover"
               loading="lazy"

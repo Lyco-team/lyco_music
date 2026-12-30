@@ -5,6 +5,10 @@ const bad=['单曲循环','1小时','翻唱','伴奏','循环播放','loop','DJ'
 const rows=[...bad,{...song,duration:'0:30'},{...song,duration:'10:04'},{...song,title:'Twice Cry For Me'},{...song,like:100},song]
 assert.deepEqual(rank(rows,'Cry For Me','Michita',302).map(x=>x.likes),[95344,100])
 assert.equal(rank([{...song,title:'《雨爱》',duration:30}],'雨爱','',265).length,0)
+const lowLikes={...song,bvid:'BV1aaaaaaaaa',like:10,play:'600万'}
+const highLikes={...song,bvid:'BV1bbbbbbbbb',like:99999,play:'1万'}
+assert.deepEqual(rank([highLikes,lowLikes],'Cry For Me','Michita',302).map(x=>x.plays),[6000000,10000])
+assert.deepEqual(rank([highLikes,lowLikes],'Cry For Me','Michita',302).map(x=>x.likes),[10,99999])
 
 // The first frame must reach the media buffer before the HTTP body ends.
 const {openMp3Stream}=await import('./public/stream.mjs')

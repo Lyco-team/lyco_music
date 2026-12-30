@@ -29,8 +29,8 @@ const inflight = new Map<string, Promise<MusicItem | null>>()
  * @param item 当前曲目
  * @param only 只在这一个音源里找（比如只要网易云，为了拿翻译/罗马音/评论，或手动选源）
  */
-export async function findSameSong(item: MusicItem, only?: SourceId): Promise<MusicItem | null> {
-  const key = keyOf(item) + '|' + (only ?? 'any')
+export async function findSameSong(item: MusicItem, only?: SourceId, forComments = false): Promise<MusicItem | null> {
+  const key = keyOf(item) + '|' + (only ?? 'any') + (forComments ? '|comments' : '')
   if (cache.has(key)) return cache.get(key) ?? null
   const running = inflight.get(key)
   if (running) return running
@@ -51,7 +51,8 @@ export async function findSameSong(item: MusicItem, only?: SourceId): Promise<Mu
         const found = await source.musicSearch(keyword, 1, 15)
         const match = pickBestMatch(item, found.list)
         if (match) return match
-      } catch {
+      } catch (error) {
+        if (forComments) throw error
         // 这个源搜不动，继续下一个
       }
     }
@@ -61,7 +62,7 @@ export async function findSameSong(item: MusicItem, only?: SourceId): Promise<Mu
   inflight.set(key, task)
   try {
     const result = await task
-    cache.set(key, result)
+    if (result || !forComments) cache.set(key, result)
     return result
   } finally {
     inflight.delete(key)

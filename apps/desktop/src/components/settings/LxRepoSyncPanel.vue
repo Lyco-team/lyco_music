@@ -166,7 +166,7 @@ async function handleRestoreDeleted(): Promise<void> {
         :href="repo.snapshot.value.repoUrl"
         target="_blank"
         rel="noopener noreferrer"
-        class="inline-flex items-center gap-1 rounded-full border border-ncm-divider px-2.5 py-0.5 text-[11px] text-ncm-muted hover:bg-ncm-bg"
+        class="inline-flex items-center gap-1 rounded-full border border-ncm-divider px-2.5 py-0.5 text-xs text-ncm-muted hover:bg-ncm-bg"
       >
         <span>{{ repo.snapshot.value.repo }}</span>
         <ExternalLink :size="11" aria-hidden="true" />
@@ -235,7 +235,7 @@ async function handleRestoreDeleted(): Promise<void> {
         <span>{{ tf('恢复已删条目 ({n})', { n: repo.deletedCount.value }) }}</span>
       </button>
 
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ncm-faint sm:ml-auto">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ncm-faint sm:ml-auto">
         <span>{{ tf('上次同步：{time}', { time: formatTime(repo.snapshot.value.lastSuccessAt) }) }}</span>
         <span v-if="repo.snapshot.value.healthUpdatedAt">
           {{ tf('上游探针：{time}', { time: repo.snapshot.value.healthUpdatedAt }) }}
@@ -263,30 +263,30 @@ async function handleRestoreDeleted(): Promise<void> {
               :title="entry.enabled ? t('已启用') : t('已停用')"
             />
             <span class="truncate text-[13px] font-medium text-ncm-fg">{{ entry.name }}</span>
-            <span class="shrink-0 rounded-[3px] border border-ncm-divider px-1 text-[11px] text-ncm-faint">
+            <span class="shrink-0 rounded-[3px] border border-ncm-divider px-1 text-xs text-ncm-faint">
               {{ entry.version.startsWith('v') ? entry.version : 'v' + entry.version }}
             </span>
             <span
-              class="shrink-0 rounded-full border px-2 py-0.5 text-[10px]"
+              class="shrink-0 rounded-full border px-2 py-0.5 text-xs"
               :class="healthBadgeClass(entry)"
             >
               {{ healthLabel(entry) }}
             </span>
             <span
-              class="shrink-0 rounded-full border px-2 py-0.5 text-[10px]"
+              class="shrink-0 rounded-full border px-2 py-0.5 text-xs"
               :class="reviewBadgeClass(entry)"
             >
               {{ reviewLabel(entry) }}
             </span>
             <span
               v-if="repo.hasMatchingUserSource(entry)"
-              class="shrink-0 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] text-sky-700"
+              class="shrink-0 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs text-sky-700"
             >
               {{ t('已有同链自有源') }}
             </span>
           </div>
 
-          <p class="mt-1 truncate text-[11px] text-ncm-faint" :title="entry.rawUrl">
+          <p class="mt-1 truncate text-xs text-ncm-faint" :title="entry.rawUrl">
             {{ tf('来源：{origin}', { origin: entry.repo + ' · ' + entry.path }) }}
             ·
             {{ tf('许可：{license}', { license: entry.license || t('未声明许可') }) }}
@@ -298,7 +298,7 @@ async function handleRestoreDeleted(): Promise<void> {
             <span
               v-for="flag in entry.blockingFlags"
               :key="flag"
-              class="rounded bg-red-50 px-1.5 py-0.5 text-[10px] text-red-600"
+              class="rounded bg-red-50 px-1.5 py-0.5 text-xs text-red-600"
             >
               {{ flagLabel(flag) }}
             </span>

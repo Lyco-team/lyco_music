@@ -13,6 +13,7 @@ import { getSource, hasSource, type MusicItem } from '@lxmn/core'
 import { usePlayer } from '@/lib/player'
 import { useSync } from '@/lib/sync'
 import { useI18n } from '@/lib/i18n'
+import { safeImageUrl } from '@/lib/web-local'
 import PlaylistSearchPanel from '@/components/PlaylistSearchPanel.vue'
 import {
   readSearchSnapshot,
@@ -87,7 +88,7 @@ const pics = reactive<Record<string, string>>({})
 const keyOf = (item: MusicItem): string => item.source + '-' + String(item.songmid ?? item.id)
 
 function picOf(item: MusicItem): string {
-  return pics[keyOf(item)] || (typeof item.picUrl === 'string' ? item.picUrl : '')
+  return safeImageUrl(pics[keyOf(item)] || (typeof item.picUrl === 'string' ? item.picUrl : ''), '')
 }
 
 const visible = reactive(new Set<string>())

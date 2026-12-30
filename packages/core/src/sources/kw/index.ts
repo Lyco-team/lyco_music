@@ -1,3 +1,4 @@
+import { kuwoComments } from '../comments'
 /**
  * 酷我（kw）音源。
  *
@@ -292,6 +293,7 @@ async function getPic(songInfo: MusicItem): Promise<PicInfo> {
 }
 
 export const kwSource: MusicSource = {
+  getComments: kuwoComments,
   id: 'kw',
   name: '酷我音乐',
   getMusicUrl,

@@ -17,6 +17,7 @@ import { useUserSources } from '@/lib/user-sources'
 import { sourcePool, syncScriptSources } from '@/lib/source-pool'
 import PrefsSettings from '@/components/settings/PrefsSettings.vue'
 import LxRepoSyncPanel from '@/components/settings/LxRepoSyncPanel.vue'
+import BiliMatchPanel from '@/components/settings/BiliMatchPanel.vue'
 import { useI18n } from '@/lib/i18n'
 
 const { t, tf } = useI18n()
@@ -187,7 +188,7 @@ const SKIN_DESC: Record<SkinId, string> = {
       <div class="flex items-center gap-2">
         <Layers :size="19" class="text-ncm-accent" />
         <h2 class="text-lg font-semibold text-ncm-fg">{{ t('set.texture', '封面质感') }}</h2>
-        <span class="ml-auto rounded-full bg-ncm-accent/10 px-2.5 py-1 text-[11px] text-ncm-accent">{{ t('默认：半调网点') }}</span>
+        <span class="ml-auto rounded-full bg-ncm-accent/10 px-2.5 py-1 text-xs text-ncm-accent">{{ t('默认：半调网点') }}</span>
       </div>
       <p class="mt-2 text-sm text-ncm-faint">
         {{ t('只作用在') }}<b class="text-ncm-muted">{{ t('带封面的组件') }}</b>{{ t('上（专辑图、歌单封面、频道大图）。纯色面板和文字一律不碰 ——') }}
@@ -213,7 +214,7 @@ const SKIN_DESC: Record<SkinId, string> = {
             <span class="text-[13px] font-medium text-ncm-fg">{{ t(tx.name) }}</span>
             <Check v-if="tex.textureId.value === tx.id" :size="13" class="ml-auto text-ncm-accent" />
           </div>
-          <p class="mt-0.5 line-clamp-2 text-[11px] leading-[15px] text-ncm-faint">{{ t(tx.desc) }}</p>
+          <p class="mt-0.5 line-clamp-2 text-xs leading-[15px] text-ncm-faint">{{ t(tx.desc) }}</p>
         </button>
       </div>
 
@@ -420,10 +421,10 @@ const SKIN_DESC: Record<SkinId, string> = {
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2">
               <span class="truncate text-[13px] text-ncm-fg">{{ s.name }}</span>
-              <span v-if="s.version" class="shrink-0 rounded-[3px] border border-ncm-divider px-1 text-[11px] text-ncm-faint">v{{ s.version }}</span>
+              <span v-if="s.version" class="shrink-0 rounded-[3px] border border-ncm-divider px-1 text-xs text-ncm-faint">v{{ s.version }}</span>
             </div>
-            <p class="mt-0.5 truncate text-[11px] text-ncm-fainter" :title="s.origin">{{ s.origin || t('本地导入') }}</p>
-            <p v-if="poolState(s.id)" class="mt-0.5 text-[11px]" :class="poolState(s.id)!.lastError ? 'text-red-500' : 'text-ncm-fainter'">
+            <p class="mt-0.5 truncate text-xs text-ncm-fainter" :title="s.origin">{{ s.origin || t('本地导入') }}</p>
+            <p v-if="poolState(s.id)" class="mt-0.5 text-xs" :class="poolState(s.id)!.lastError ? 'text-red-500' : 'text-ncm-fainter'">
               {{ tf('成功 {ok} · 失败 {fail}', { ok: poolState(s.id)!.ok, fail: poolState(s.id)!.fail }) }}
               <span v-if="poolState(s.id)!.lastError"> · {{ poolState(s.id)!.lastError }}</span>
             </p>
@@ -445,6 +446,9 @@ const SKIN_DESC: Record<SkinId, string> = {
         {{ t('还没有导入音源。lx-music 的脚本可以直接粘链接或用文件导入。') }}
       </p>
     </div>
+
+    <!-- ============ 本机 B 站匹配 ============ -->
+    <BiliMatchPanel />
 
     <!-- ============ 播放 / 列表 / 界面 / 系统 ============ -->
     <PrefsSettings />

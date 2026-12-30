@@ -1,3 +1,4 @@
+import { kugouComments } from '../comments'
 /**
  * 酷狗（kg）音源。
  *
@@ -335,6 +336,7 @@ function decodeBase64Utf8(b64: string): string {
 }
 
 export const kgSource: MusicSource = {
+  getComments: kugouComments,
   id: 'kg',
   name: '酷狗音乐',
   getMusicUrl,

@@ -52,7 +52,7 @@ onMounted(() => {
   <div class="mx-auto max-w-[1000px] py-2">
     <h1 class="text-[30px] font-bold leading-10 text-ncm-fg">{{ t('page.membership', '音乐会员') }}</h1>
     <p class="mt-2 text-[15px] text-ncm-faint">
-      <RouterLink v-if="musicWeb" to="/account" class="inline-flex min-h-11 items-center text-ncm-accent">前往 Lilyco 账户查看或关联音乐会员 →</RouterLink>
+      <RouterLink v-if="musicWeb" to="/account" class="inline-flex min-h-11 items-center text-ncm-accent">查看 Lilyco 账号与音乐权益 →</RouterLink>
       <template v-else-if="autoBound()">会员已通过 lain42.top 账号自动接通，无需任何操作</template>
       <template v-else>购买后可用 lain42.top 账号登录自动接通，也可以手动粘贴订阅链接</template>
     </p>

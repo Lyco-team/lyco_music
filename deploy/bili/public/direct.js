@@ -3,16 +3,25 @@ import {rank,video,valid} from './match.mjs'
 const $=id=>document.getElementById(id),node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text})
 const time=v=>Math.floor(v.seconds/60)+':'+String(v.seconds%60).padStart(2,'0')
 const label=v=>v.display+' · '+time(v)
-$('auto').checked=localStorage.getItem('lyco.match.local')==='yes'
-$('auto').onchange=()=>localStorage.setItem('lyco.match.local',$('auto').checked?'yes':'no')
-$('priority').checked=$('auto').checked&&localStorage.getItem('lyco.match.priority')==='yes'
-$('priority').onchange=()=>{
- if($('priority').checked){$('auto').checked=true;$('auto').onchange()}
- localStorage.setItem('lyco.match.priority',$('priority').checked?'yes':'no')
+$('auto').checked=localStorage.getItem('lyco.match.local')!=='no'
+$('priority').checked=$('auto').checked&&localStorage.getItem('lyco.match.priority')!=='no'
+$('auto').onchange=()=>{
+ if(!$('auto').checked){
+  $('priority').checked=false
+  localStorage.setItem('lyco.match.priority','no')
+ }else if(localStorage.getItem('lyco.match.priority')===null){
+  $('priority').checked=true
+  localStorage.setItem('lyco.match.priority','yes')
+ }
+ localStorage.setItem('lyco.match.local',$('auto').checked?'yes':'no')
 }
-$('auto').addEventListener('change',()=>{
- if(!$('auto').checked){$('priority').checked=false;$('priority').onchange()}
-})
+$('priority').onchange=()=>{
+ if($('priority').checked){
+  $('auto').checked=true
+  localStorage.setItem('lyco.match.local','yes')
+  localStorage.setItem('lyco.match.priority','yes')
+ }else localStorage.setItem('lyco.match.priority','no')
+}
 const client='http://127.0.0.1:17643'
 let request,objectURL,streamURL
 function reset(){
@@ -26,9 +35,60 @@ function reset(){
 }
 async function post(path,body,signal){
  const res=await fetch(client+'/'+path,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'omit',cache:'no-store',redirect:'error',body:JSON.stringify(body),signal})
- if(!res.ok)throw Error((await res.json()).error||'处理失败')
+ if(!res.ok)throw Error((await res.json().catch(()=>({}))).error||'处理失败')
  return res
 }
+const tokenStatus=$('token-status')
+function renderToken(t){
+ $('clear-token').hidden=!t?.configured
+ tokenStatus.dataset.state=''
+ if(t?.verified)tokenStatus.textContent='B 站已连接'+(t.uname?'：'+t.uname:'')
+ else if(t?.configured)tokenStatus.textContent='凭据已保存，尚未验证'
+ else tokenStatus.textContent='尚未导入 B 站凭据'
+}
+async function refreshToken(){
+ try{
+  const {token}=await (await post('status',{})).json()
+  renderToken(token)
+ }catch{
+  tokenStatus.dataset.state='error'
+  tokenStatus.textContent='本机组件未连接（127.0.0.1:17643）'
+  $('clear-token').hidden=true
+ }
+}
+$('save-token').onclick=async()=>{
+ const input=$('token'),token=input.value.trim()
+ if(!token)return
+ const button=$('save-token')
+ button.disabled=true
+ tokenStatus.dataset.state=''
+ try{
+  const {token:status,warning}=await (await post('token',{token})).json()
+  input.value=''
+  renderToken(status)
+  $('auto').checked=true
+  $('priority').checked=true
+  localStorage.setItem('lyco.match.local','yes')
+  localStorage.setItem('lyco.match.priority','yes')
+  tokenStatus.textContent+=' · 已开启自动匹配与优先本机匹配'+(warning?'（'+warning+'）':'')
+ }catch(e){
+  tokenStatus.dataset.state='error'
+  tokenStatus.textContent=e.message
+ }finally{button.disabled=false}
+}
+$('clear-token').onclick=async()=>{
+ const button=$('clear-token')
+ button.disabled=true
+ tokenStatus.dataset.state=''
+ try{
+  const {token}=await (await post('token',{token:''})).json()
+  renderToken(token)
+ }catch(e){
+  tokenStatus.dataset.state='error'
+  tokenStatus.textContent=e.message
+ }finally{button.disabled=false}
+}
+void refreshToken()
 function error(e){
  if(e instanceof TypeError){
   $('help').hidden=false

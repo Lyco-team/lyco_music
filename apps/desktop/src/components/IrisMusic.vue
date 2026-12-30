@@ -130,8 +130,8 @@ const item = computed(() => player.state.playingItem ?? player.current.value)
   min-height: 150px;
 }
 small {
-  letter-spacing: 0.14em;
-  font-size: 10px;
+  letter-spacing: 0.1em;
+  font-size: 12px;
   font-weight: 700;
   color: var(--ir-light);
 }

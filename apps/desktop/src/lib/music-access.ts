@@ -32,9 +32,9 @@ export async function access(action: Kind | 'status', item?: MusicItem, commit =
     return
   }
   await webAccount.restore()
-  if (!webAccount.signedIn.value) {
-    if (action !== 'status') location.hash = '/account'
-    throw new Error('请先登录 Lilyco 账号')
+  if (!webAccount.signedIn.value && action === 'download') {
+    location.hash = '/account'
+    throw new Error('登录后即可下载歌曲')
   }
   const subject = webAccount.profile.value?.subject
   const response = await fetch('/api/music/access', {
@@ -43,11 +43,11 @@ export async function access(action: Kind | 'status', item?: MusicItem, commit =
     body: JSON.stringify({action,key:item ? await trackId(item) : undefined,commit}),
   })
   const data = await response.json() as Usage
-  if (!webAccount.signedIn.value || webAccount.profile.value?.subject !== subject) throw new Error('账号已切换')
+  if (subject && (!webAccount.signedIn.value || webAccount.profile.value?.subject !== subject)) throw new Error('账号已切换')
   if (response.status === 401) {
     usage.value=null
-    location.hash='/account'
-    void webAccount.restore(true)
+    if (action !== 'status') location.hash='/account'
+    if (subject) void webAccount.restore(true)
   }
   if (data.remaining || data.vip) usage.value = data
   if (!response.ok || !data.ok) throw new Error(data.error || '暂时无法读取音乐额度')

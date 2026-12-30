@@ -14,6 +14,7 @@ import { installHotkeys } from './lib/hotkeys'
 import { installShellIntegration } from './lib/shell'
 import { installIntegrations } from './lib/integrations'
 import { installLyricBridge } from './lib/lyric-window'
+import { installMediaBridge } from './lib/media-bridge'
 import { installSpectrumBridge } from './lib/spectrum'
 import './styles/main.css'
 
@@ -82,6 +83,9 @@ initTexture()
  */
 const IS_LYRIC_WINDOW = location.hash.includes('/lyric-window')
 if (IS_LYRIC_WINDOW) document.documentElement.dataset.window = 'lyric'
+if (typeof window !== 'undefined' && 'LilycoAndroidBridge' in window) {
+  document.documentElement.dataset.lycoShell = 'android'
+}
 
 // 全局快捷键（空格播放、←/→ 快进、Ctrl+←/→ 切歌、M 静音、L 歌词、Ctrl+K 搜索）
 installHotkeys()
@@ -96,6 +100,9 @@ createApp(App).use(router).mount('#app')
 
 // 桌面歌词窗口的数据桥（只在 Electron 里生效，浏览器下是 no-op）
 installLyricBridge()
+
+// 跨平台系统媒体控制（W3C MediaSession）与原生壳歌词桥（Android / Rust wry）
+installMediaBridge()
 
 // 频谱数据泵（3.20）：只在歌词窗口开着且开了频谱时才跑
 installSpectrumBridge()

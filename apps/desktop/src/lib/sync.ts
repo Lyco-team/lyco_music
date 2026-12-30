@@ -10,8 +10,13 @@
 import { computed, ref } from 'vue'
 import { Library, DEFAULT_SYNC_BASE, type SyncOutcome, type SyncDevice, type DislikeTarget } from '@lxmn/core'
 import { subscription } from './subscription'
+import { musicWeb, filterWebPlaylists, filterWebTracks } from './web-local'
 
-const library = new Library()
+const siteBase = musicWeb ? 'https://music.lilyco42.top' : DEFAULT_SYNC_BASE
+const library = new Library({ syncBaseUrl: siteBase })
+function syncBase(token: string) {
+  return musicWeb && token.startsWith('lc_') ? siteBase : DEFAULT_SYNC_BASE
+}
 const favorites = ref<Awaited<ReturnType<Library['snapshot']>>['favorites']>([])
 const playlists = ref<Awaited<ReturnType<Library['snapshot']>>['playlists']>([])
 const history = ref<Awaited<ReturnType<Library['snapshot']>>['history']>([])
@@ -28,7 +33,7 @@ const dislikes = ref<string[]>([])
 
 const configured = ref(false)
 const tokenMask = ref('')
-const baseUrl = ref(DEFAULT_SYNC_BASE)
+const baseUrl = ref(siteBase)
 const busy = ref(false)
 const error = ref('')
 const lastSyncedAt = ref(0)
@@ -47,10 +52,11 @@ function mask(t: string): string {
 
 function pull(): void {
   const s = library.snapshot()
-  favorites.value = s.favorites
-  playlists.value = s.playlists
-  history.value = s.history
-  trial.value = s.trial
+  // 网页端只隐藏本地曲目，同步内核里的原始数据仍完整保留
+  favorites.value = filterWebTracks(s.favorites)
+  playlists.value = filterWebPlaylists(s.playlists)
+  history.value = filterWebTracks(s.history)
+  trial.value = filterWebTracks(s.trial)
   dislikes.value = [...s.dislikes]
 }
 
@@ -58,7 +64,8 @@ export async function enableSyncForMembership(token?: string): Promise<boolean> 
   const t = (token ?? (await subscription.token().catch(() => ''))).trim()
   if (!t) return false
   const current = await library.syncToken().catch(() => '')
-  if (current !== t) await library.configureSync(t)
+  baseUrl.value = syncBase(t)
+  if (current !== t) await library.configureSync(t, baseUrl.value)
   configured.value = true
   autoEnabled.value = true
   tokenMask.value = mask(t)
@@ -140,7 +147,7 @@ export function useSync() {
       if (base && base.trim() && base.trim() !== DEFAULT_SYNC_BASE) {
         baseUrl.value = base.trim()
       }
-      await library.configureSync(t, baseUrl.value)
+      await library.configureSync(t, musicWeb && t.startsWith('lc_') ? siteBase : baseUrl.value)
       configured.value = true
       tokenMask.value = mask(t)
       await syncNow()

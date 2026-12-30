@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next'
 import { NAME_FORMATS, type DownloadTask } from '@lxmn/core'
 import { useDownloads } from '@/lib/downloads'
+import { safeImageUrl } from '@/lib/web-local'
 
 const {
   tasks, settings, activeCount, waitingCount, completedCount,
@@ -246,8 +247,8 @@ async function onLyricEncodingChange(e: Event): Promise<void> {
         class="group flex items-center gap-4 rounded-[8px] px-3 py-2.5 transition-colors hover:bg-black/[0.03]"
       >
         <img
-          v-if="task.item.picUrl"
-          :src="task.item.picUrl"
+          v-if="safeImageUrl(task.item.picUrl, '')"
+          :src="safeImageUrl(task.item.picUrl, '')"
           alt=""
           loading="lazy"
           class="h-[46px] w-[46px] shrink-0 rounded-[6px] object-cover"

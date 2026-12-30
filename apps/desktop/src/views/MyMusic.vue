@@ -19,6 +19,7 @@ import { useSharing } from '@/lib/share'
 import { importWyPlaylist } from '@/lib/playlist-import'
 import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
+import { safeImageUrl } from '@/lib/web-local'
 import { trackKey, type MusicItem, type SourceId } from '@lxmn/core'
 
 const { t } = useI18n()
@@ -195,8 +196,8 @@ function fmtDay(ms: number): string {
 /* ------------------------------------------------ 歌单：列表 / 详情 */
 
 function coverOf(pl: { items: MusicItem[] }): string {
-  const first = pl.items.find(i => i.picUrl)
-  return first?.picUrl ? String(first.picUrl) : ''
+  const first = pl.items.find(i => safeImageUrl(i.picUrl, ''))
+  return first ? safeImageUrl(first.picUrl, '') : ''
 }
 
 /* ------------------------------------------------ 歌单批量删除
@@ -800,8 +801,8 @@ watch(playlists, () => {
 
           <div class="relative size-[44px] shrink-0 overflow-hidden rounded-[5px] bg-ncm-fainter/30">
             <img
-              v-if="item.picUrl"
-              :src="String(item.picUrl)"
+              v-if="safeImageUrl(item.picUrl, '')"
+              :src="safeImageUrl(item.picUrl, '')"
               alt=""
               class="size-full object-cover"
               loading="lazy"
@@ -872,8 +873,8 @@ watch(playlists, () => {
 
           <div class="relative size-[44px] shrink-0 overflow-hidden rounded-[5px] bg-ncm-fainter/30">
             <img
-              v-if="row.item.picUrl"
-              :src="String(row.item.picUrl)"
+              v-if="safeImageUrl(row.item.picUrl, '')"
+              :src="safeImageUrl(row.item.picUrl, '')"
               alt=""
               class="size-full object-cover"
               loading="lazy"

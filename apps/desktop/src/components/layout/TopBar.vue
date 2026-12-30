@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import LilycoTools from "./LilycoTools.vue"
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ChevronLeft, Search, Mic, UserRound, LogIn, Crown, Clock3, X, Trash2 } from 'lucide-vue-next'
 import { musicWeb, webAccount } from '@/lib/web-account'
 import { useAccount } from '@/lib/auth'
@@ -17,7 +18,11 @@ import {
 } from '@/lib/search-history'
 
 const router = useRouter()
+const route = useRoute()
 const keyword = ref('')
+watch(() => route.name === 'search' ? route.query.q : undefined, q => {
+  if (typeof q === 'string') keyword.value = q
+}, { immediate: true })
 const account = musicWeb ? webAccount : useAccount()
 const theme = useTheme()
 
@@ -225,5 +230,6 @@ function onSearchKeydown(e: KeyboardEvent): void {
 
     <!-- 无边框窗口的最小化 / 最大化 / 关闭（之前缺这一组，用户只能靠系统标题栏） -->
     <WindowControls class="shrink-0" />
+    <LilycoTools />
   </header>
 </template>

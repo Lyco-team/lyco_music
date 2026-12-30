@@ -8,7 +8,7 @@
  * （移动端 tsconfig 里 types: []，连 DOM lib 都没有），
  * 所以这里只维护数据，真正的播放元素由组件持有并回灌进度。
  */
-import { localMatchingEnabled, matchRecording } from './local-match'
+import { localMatchingEnabled, localPriorityEnabled, matchRecording } from './local-match'
 import { computed, reactive, readonly, watch } from 'vue'
 import {
   FallbackError,
@@ -29,13 +29,14 @@ import {
   type SourceId,
 } from '@lxmn/core'
 import { access, membersOnlyFull, usage } from './music-access'
-import { musicWeb } from './web-account'
+import { filterWebTracks, isLocalTrack, isWebBlockedTrack, musicWeb, safeImageUrl } from './web-local'
 import { toast } from './toast'
 import { library } from './sync'
 import { resolveWithFallback } from './fallback'
 import { findSameSong } from './same-song'
 import { describePlayError, isRetriablePlayError } from './play-error'
 import { prefs } from './prefs'
+import { WEB_ACCOUNT_OWNER_KEY } from './web-account-isolation'
 
 /** 播放模式：顺序 / 列表循环 / 单曲循环 / 随机 */
 export type PlayMode = 'order' | 'loop' | 'single' | 'shuffle'
@@ -95,6 +96,20 @@ export interface PlayerState {
 }
 
 const RATE_KEY = 'lxmn.playback.rate'
+const hasNativeLyricShell = (): boolean =>
+  typeof window !== 'undefined' &&
+  Boolean(
+    (window as unknown as {
+      lxmnNative?: { lyric?: unknown }
+      LilycoNative?: { toggleLyricsOverlay?: unknown; toggleFloatingLyrics?: unknown }
+    }).lxmnNative?.lyric ||
+      (window as unknown as {
+        LilycoNative?: { toggleLyricsOverlay?: unknown; toggleFloatingLyrics?: unknown }
+      }).LilycoNative?.toggleLyricsOverlay ||
+      (window as unknown as {
+        LilycoNative?: { toggleFloatingLyrics?: unknown }
+      }).LilycoNative?.toggleFloatingLyrics,
+  )
 const RATE_MIN = 0.5
 const RATE_MAX = 2
 
@@ -160,11 +175,19 @@ const state = reactive<PlayerState>({
 /* ---------------- 队列与播放进度持久化（2.8 / 2.12） ---------------- */
 
 const QUEUE_KEY = 'lxmn.playback.queue'
+const TAB_KEY = 'lxmn.playback.tab.v1'
 const POS_KEY = 'lxmn.playback.positions'
 /** 进度最多记这么多首，超出按「最早写入」淘汰 —— 不设上限会一直涨 */
 const POS_MAX = 500
 
+// Before SSO refresh can switch the library to a different account.
+const previousOwner = (() => {
+  try { return musicWeb ? localStorage.getItem(WEB_ACCOUNT_OWNER_KEY) : null }
+  catch { return null }
+})()
+
 interface SavedQueue {
+  owner?: string
   items: MusicItem[]
   index: number
 }
@@ -237,9 +260,17 @@ function readQueue(): SavedQueue | null {
   try {
     const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) || 'null') as SavedQueue | null
     if (!raw || !Array.isArray(raw.items) || !raw.items.length) return null
-    const items = raw.items.filter(it => it && typeof it === 'object' && it.songmid && it.source)
+    if (musicWeb && tabOwner && (raw.owner ?? previousOwner) !== tabOwner) return null
+    const rawItems = raw.items.filter(it => it && typeof it === 'object' && it.songmid && it.source)
+    if (!rawItems.length) return null
+    const rawIndex = Math.min(Math.max(0, Number(raw.index) || 0), rawItems.length - 1)
+    if (!musicWeb) return { items: rawItems, index: rawIndex }
+    const rawCurrent = rawItems[rawIndex]
+    const items = rawItems.filter(it => !isLocalTrack(it))
     if (!items.length) return null
-    const index = Math.min(Math.max(0, Number(raw.index) || 0), items.length - 1)
+    const index = rawCurrent && !isLocalTrack(rawCurrent)
+      ? Math.max(0, items.indexOf(rawCurrent))
+      : Math.min(rawIndex, items.length - 1)
     return { items, index }
   } catch {
     return null
@@ -248,24 +279,22 @@ function readQueue(): SavedQueue | null {
 
 let queueTimer: ReturnType<typeof setTimeout> | null = null
 
-function persistQueue(): void {
+function flushQueue(): void {
   if (queueTimer) clearTimeout(queueTimer)
-  queueTimer = setTimeout(() => {
-    queueTimer = null
-    try {
-      if (!state.queue.length) { localStorage.removeItem(QUEUE_KEY); return }
-      // 整份存：本地歌的 url/lyric 就在 item 上，剥掉字段等于恢复后放不出来
-      localStorage.setItem(QUEUE_KEY, JSON.stringify({ items: state.queue, index: state.index }))
-    } catch { /* 配额满了就放弃，不影响播放 */ }
-  }, 600)
+  queueTimer = null
+  try {
+    if (!state.queue.length) { localStorage.removeItem(QUEUE_KEY); return }
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ items: state.queue, index: state.index, owner: tabOwner || undefined }))
+  } catch { /* 配额满了不影响播放 */ }
 }
 
-watch(() => [state.queue.length, state.index], persistQueue)
+function persistQueue(): void {
+  if (queueTimer) clearTimeout(queueTimer)
+  queueTimer = setTimeout(flushQueue, 600)
+}
 
-/**
- * 恢复上次的队列（不自动播）。
- * 返回是否恢复成功 —— 「启动自动播放」靠它判断有没有东西可播。
- */
+watch(() => [state.queue, state.queue.length, state.index], persistQueue)
+
 export function restoreQueue(): boolean {
   const saved = readQueue()
   if (!saved) return false
@@ -274,8 +303,69 @@ export function restoreQueue(): boolean {
   return true
 }
 
+// A reload belongs to this tab and account, unlike the global startup preference.
+let tabOwner = ''
+let restoredPosition: { key: string; time: number } | null = null
+
+function clearTabPlayback(): void {
+  restoredPosition = null
+  try { sessionStorage.removeItem(TAB_KEY) } catch { /* storage disabled */ }
+}
+
+export function saveTabPlayback(audio: HTMLAudioElement | null): void {
+  if (!musicWeb || !tabOwner) return
+  const item = state.queue[state.index]
+  if (!item) { clearTabPlayback(); return }
+  flushQueue()
+  flushPositions()
+  const ready = audio && audio.readyState >= 1 && !!audio.src
+  const position = ready ? audio.currentTime : pendingResume ?? state.currentTime
+  const snapshot = {
+    owner: tabOwner, items: state.queue, index: state.index,
+    playing: state.playing && !audio?.ended,
+    time: prefs.rememberProgress && !audio?.ended ? position : 0,
+    duration: state.duration,
+  }
+  try { sessionStorage.setItem(TAB_KEY, JSON.stringify(snapshot)) }
+  catch {
+    try { sessionStorage.setItem(TAB_KEY, JSON.stringify({ ...snapshot, items: [item], index: 0 })) }
+    catch { clearTabPlayback() }
+  }
+}
+
+export function restoreTabPlayback(subject: string): boolean {
+  tabOwner = subject
+  if (!subject || state.queue.length) return false
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(TAB_KEY) || 'null')
+    clearTabPlayback()
+    const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (nav?.type !== 'reload') return false
+    // Older releases stored a queue, but never recorded whether playback was paused.
+    if (!saved && !prefs.autoPlayOnStart && restoreQueue()) {
+      const item = state.queue[state.index]!
+      state.duration = intervalSeconds(item.interval)
+      state.currentTime = resumeAt(item)
+      return true
+    }
+    if (saved?.owner !== subject || !Array.isArray(saved.items) || !Number.isInteger(saved.index)) return false
+    const item = saved.items[saved.index]
+    if (!item?.source || !item.songmid || isLocalTrack(item)) return false
+    const items = saved.items.filter((x: MusicItem) => x?.songmid && x.source && !isLocalTrack(x))
+    state.queue = items
+    state.index = items.indexOf(item)
+    state.duration = Number.isFinite(saved.duration) && saved.duration > 0 ? saved.duration : intervalSeconds(item.interval)
+    state.currentTime = prefs.rememberProgress && Number.isFinite(saved.time) && saved.time > 0 &&
+      (!state.duration || saved.time < state.duration - 1) ? saved.time : 0
+    restoredPosition = { key: trackKey(item), time: state.currentTime }
+    if (saved.playing === true) void usePlayer().play(item)
+    return true
+  } catch { return false }
+}
+
 /** 清掉所有「接着听」的进度（4.9 列表数据清理时一起清） */
 export function clearResumePositions(): void {
+  clearTabPlayback()
   for (const k of Object.keys(positions)) delete positions[k]
   flushPositions()
   try { localStorage.removeItem(QUEUE_KEY) } catch { /* ignore */ }
@@ -382,6 +472,8 @@ function clearMatch(): void {
 }
 let selection = 0
 if (typeof window !== 'undefined') window.addEventListener('music-session-ended', () => {
+  tabOwner = ''
+  clearTabPlayback()
   selection++; playToken++; lyricToken++; lyricRequest++
   stopPlayback()
   state.lyric = state.tlyric = state.romalrc = state.ylyric = ''
@@ -413,6 +505,13 @@ async function resolveAndPlay(
   const token = opts.token ?? playToken
   const allowCrossSource = opts.allowCrossSource !== false
   const queueItem = opts.queueItem ?? current.value ?? item
+  if (isWebBlockedTrack(item) || isWebBlockedTrack(queueItem)) {
+    stopPlayback()
+    state.loading = false
+    state.playingItem = null
+    state.error = '本地歌曲仅支持在桌面端播放'
+    return
+  }
   state.loading = true
   state.error = ''
   state.url = ''
@@ -422,12 +521,12 @@ async function resolveAndPlay(
   let collectedAttempts: SourceAttempt[] = []
 
   const canMatch = musicWeb && allowCrossSource && item.source !== 'local' && localMatchingEnabled()
-  const priority = canMatch && from === 0 && localStorage.getItem('lyco.match.priority') === 'yes'
+  const priority = canMatch && from === 0 && localPriorityEnabled()
   async function tryLocal(): Promise<boolean> {
     stopPlayback()
     const job = new AbortController()
     localJob = job
-    const timeout = setTimeout(() => job.abort(), 12000)
+    const timeout = setTimeout(() => job.abort(), 15000)
     try {
       const match = await matchRecording(queueItem, job.signal)
       if (token !== playToken || localJob !== job) return true
@@ -510,7 +609,7 @@ async function resolveAndPlay(
       state.actualSource = played.source
       state.actualSourceLabel = sourceDisplayName(played.source)
       state.sourceSwitched = played.source !== queueItem.source
-      if (!state.picUrl && played.picUrl) state.picUrl = played.picUrl
+      if (!state.picUrl && played.picUrl) state.picUrl = safeImageUrl(played.picUrl, '')
       deliveredToAudio = true
       if (info.isPreview) state.trialRetried = true
       if (playUrl) await playUrl(info.url)
@@ -666,7 +765,7 @@ async function retryAfterTrialClip(): Promise<void> {
     state.actualSource = played.source
     state.actualSourceLabel = sourceDisplayName(played.source)
     state.sourceSwitched = played.source !== queueItem.source
-    if (played.picUrl) state.picUrl = played.picUrl
+    if (played.picUrl) state.picUrl = safeImageUrl(played.picUrl, '')
     if (playUrl) await playUrl(outcome.info.url)
     if (token !== playToken) return
     state.playing = true
@@ -834,11 +933,15 @@ async function loadLyric(item: MusicItem): Promise<void> {
  */
 async function loadPic(item: MusicItem): Promise<void> {
   const target = state.playingItem && state.playingItem.id === item.id ? state.playingItem : item
-  state.picUrl = target.picUrl ?? ''
+  if (isWebBlockedTrack(target)) {
+    state.picUrl = ''
+    return
+  }
+  state.picUrl = safeImageUrl(target.picUrl, '')
   if (state.picUrl) return
   try {
     const info = await getSource(target.source).getPic(target)
-    state.picUrl = info.url ?? ''
+    state.picUrl = safeImageUrl(info.url, '')
   } catch {
     // 本音源取不到，继续跨源
   }
@@ -847,12 +950,12 @@ async function loadPic(item: MusicItem): Promise<void> {
   try {
     const alt = await findSameSong(target)
     if (alt && alt.picUrl) {
-      state.picUrl = alt.picUrl
+      state.picUrl = safeImageUrl(alt.picUrl, '')
       return
     }
     if (alt) {
       const info = await getSource(alt.source).getPic(alt)
-      if (info.url) state.picUrl = info.url
+      if (info.url) state.picUrl = safeImageUrl(info.url, '')
     }
   } catch {
     // 借不到就保持占位图，不影响播放
@@ -907,6 +1010,10 @@ export function usePlayer() {
 
   /** 播放指定曲目：把它插入队列并立即播放 */
   async function play(item: MusicItem, queue?: MusicItem[]): Promise<void> {
+    if (isWebBlockedTrack(item)) {
+      toast('本地歌曲仅支持在桌面端播放')
+      return
+    }
     const seq = ++selection
     try { await access('play', item) }
     catch (e) { if(seq===selection) toast(e instanceof Error ? e.message : '请先登录'); return }
@@ -914,13 +1021,17 @@ export function usePlayer() {
     lyricRequest++
     lyricToken++
     state.lyric = state.tlyric = state.romalrc = state.ylyric = ''
-    if (queue?.length) {
-      state.queue = queue
-      state.index = queue.findIndex(x => x.songmid === item.songmid && x.source === item.source)
+    const nextQueue = queue?.length ? filterWebTracks(queue) : undefined
+    if (nextQueue?.length) {
+      state.queue = nextQueue
+      state.index = nextQueue.findIndex(x => x.songmid === item.songmid && x.source === item.source)
       if (state.index < 0) {
-        state.queue = [item, ...queue]
+        state.queue = [item, ...nextQueue]
         state.index = 0
       }
+    } else if (nextQueue) {
+      state.queue = [item]
+      state.index = 0
     } else {
       const at = state.queue.findIndex(x => x.songmid === item.songmid && x.source === item.source)
       if (at >= 0) state.index = at
@@ -944,9 +1055,10 @@ export function usePlayer() {
     streamAttempt = 0
     badSources.clear()
     stopPlayback()
-    pendingResume = resumeAt(item)
+    pendingResume = restoredPosition?.key === trackKey(item) ? restoredPosition.time : resumeAt(item)
+    restoredPosition = null
     // Lyrics and subtitles can be available even when stream resolution fails.
-    if (!musicWeb || state.lyricOpen) void requestLyrics(item)
+    if (!musicWeb || state.lyricOpen || hasNativeLyricShell()) void requestLyrics(item)
     else if (!location.hash.startsWith('#/player')) state.lyricLoading = false
     await resolveAndPlay(item, 0, { token, allowCrossSource: true, queueItem: item })
     if (token === playToken && !state.error) void loadPic(item)
@@ -963,8 +1075,12 @@ export function usePlayer() {
    * 那些场景下队列就是用户点进来的那个列表，塞进试听列表反而会污染它。
    */
   async function playSong(item: MusicItem): Promise<void> {
+    if (isWebBlockedTrack(item)) {
+      await play(item)
+      return
+    }
     await library.addToTrial(item)
-    const list = library.trial
+    const list = filterWebTracks(library.trial)
     if (!list.length) {
       await play(item)
       return
@@ -1128,6 +1244,7 @@ export function usePlayer() {
   function seek(time: number): void {
     const t = Math.max(0, Number(time) || 0)
     state.currentTime = t
+    if (restoredPosition) restoredPosition.time = t
     if (seekHandler) seekHandler(t)
   }
 
@@ -1149,7 +1266,7 @@ export function usePlayer() {
       await resolveAndPlay(queueItem, 0, { token, allowCrossSource: true, queueItem })
       if (token !== playToken) return { ok: false, message: '已切换曲目' }
       if (!state.error) {
-        if (!musicWeb || state.lyricOpen || location.hash.startsWith('#/player')) void requestLyrics(queueItem)
+        if (!musicWeb || state.lyricOpen || hasNativeLyricShell() || location.hash.startsWith('#/player')) void requestLyrics(queueItem)
         void loadPic(queueItem)
         const label = state.actualSourceLabel || sourceDisplayName(queueItem.source)
         return {
@@ -1219,7 +1336,7 @@ export function usePlayer() {
     state.actualSource = candidate.source
     state.actualSourceLabel = label
     state.sourceSwitched = candidate.source !== queueItem.source
-    if (candidate.picUrl) state.picUrl = candidate.picUrl
+    if (candidate.picUrl) state.picUrl = safeImageUrl(candidate.picUrl, '')
 
     try {
       if (playUrl) await playUrl(outcome.info.url)

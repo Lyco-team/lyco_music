@@ -1,3 +1,4 @@
+import { audiusComments } from '../comments'
 /**
  * Audius（au）公开授权音源。
  *
@@ -77,6 +78,7 @@ async function getPic(songInfo: MusicItem): Promise<PicInfo> {
 }
 
 export const auSource: MusicSource = {
+  getComments: audiusComments,
   id: 'au',
   name: 'Audius 公开库',
   getMusicUrl,

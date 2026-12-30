@@ -5,6 +5,34 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Lyco Music 免费听歌，聚合网易云、酷狗、酷我等平台搜索，支持可下载音乐素材、LRC 歌词、原文 SRT、译文 SRT 和双语字幕导出。曲目及下载权限以音源为准。" />
     <link rel="icon" href="./favicon.ico" />
+    <script>
+      (function () {
+        try {
+          var mode = null;
+          var parts = document.cookie.split(";");
+          for (var i = 0; i < parts.length; i++) {
+            var kv = parts[i].trim().split("=");
+            if (kv[0] === "lyco_mode" && kv.length > 1) {
+              mode = decodeURIComponent(kv.slice(1).join("="));
+              break;
+            }
+          }
+          if (mode === "light" || mode === "dark" || mode === "auto") {
+            localStorage.setItem("lyco.mode", mode);
+          } else {
+            mode = localStorage.getItem("lyco.mode");
+          }
+          var resolved =
+            mode === "light" || mode === "dark"
+              ? mode
+              : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.dataset.lyMode = resolved;
+          document.documentElement.style.colorScheme = resolved;
+        } catch (e) {}
+      })();
+    </script>
     <title>Lyco Music</title>
   </head>
   <body>

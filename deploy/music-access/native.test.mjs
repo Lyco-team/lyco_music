@@ -8,6 +8,7 @@ const call=(reference,status=200)=>nativeExchange(new Request('https://music.lil
  body:JSON.stringify({code:'a'.repeat(43),code_verifier:'b'.repeat(43),client_id:'music',member:'123'})
 }),{LM_ACCOUNT_LINK_SECRET:secret},s=>{assert.equal(s,id);return reference},async(url,opts)=>{
  assert.equal(JSON.parse(opts.body).client_id,'music_native')
+ assert.equal(opts.redirect,'manual')
  return Response.json({id},{status})
 })
 assert.deepEqual(await (await call(null)).json(),{id,member:null})

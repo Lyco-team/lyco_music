@@ -492,7 +492,7 @@ const PROGRESS_STYLES: { id: ProgressStyle; label: string; desc: string }[] = [
             @click="setAddLocation(opt.id)"
           >
             <span class="block text-[13px] text-ncm-fg">{{ t(opt.label) }}</span>
-            <span class="mt-0.5 block text-[11px] text-ncm-faint">{{ t(opt.desc) }}</span>
+            <span class="mt-0.5 block text-xs text-ncm-faint">{{ t(opt.desc) }}</span>
           </button>
         </div>
         <p class="mt-2 text-[12px] text-ncm-faint">{{ t('这一项跟随云同步，另一台设备也会用同样的规则。') }}</p>
@@ -646,7 +646,7 @@ const PROGRESS_STYLES: { id: ProgressStyle; label: string; desc: string }[] = [
             @click="prefs.progressStyle = s.id"
           >
             <span class="block text-[13px] text-ncm-fg">{{ t(s.label) }}</span>
-            <span class="mt-0.5 block text-[11px] text-ncm-faint">{{ t(s.desc) }}</span>
+            <span class="mt-0.5 block text-xs text-ncm-faint">{{ t(s.desc) }}</span>
           </button>
         </div>
       </div>
